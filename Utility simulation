@@ -1,0 +1,784 @@
+
+# ============================================================
+# UTILITY COMPARISON AND PAIRED STATISTICAL ANALYSIS
+#
+# Models: AAPPO, TLDDQN, Meta, MADDPG
+# Primary statistical comparison: AAPPO vs TLDDQN
+#
+# Dataset format:
+# Model, User, Utility, R_eMBB, R_URLLC,
+# L_eMBB, L_URLLC, Energy
+#
+# Outputs:
+# 1. Utility comparison PNG and EPS
+# 2. Overall utility summary
+# 3. Paired statistical analysis
+# 4. User-level paired differences
+# 5. Data coverage report
+# 6. Statistical comparison report
+# ============================================================
+
+from google.colab import drive
+drive.mount('/content/drive')
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+from pathlib import Path
+from scipy import stats
+
+# ------------------------------------------------------------
+# 1. FILE PATHS AND CONFIGURATION
+# ------------------------------------------------------------
+
+LOG_DIR = Path("/content/drive/MyDrive/Utility")
+
+CSV_FILE = LOG_DIR / "all_models_metrics_noMAPPOqs.csv"
+
+OUTPUT_DIR = LOG_DIR / "Utility_Statistical_Results"
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+MAX_USERS = 500
+CONFIDENCE_LEVEL = 0.95
+ALPHA = 0.05
+
+PRIMARY_MODEL = "AAPPO"
+BASELINE_MODEL = "TLDDQN"
+
+# ------------------------------------------------------------
+# 2. LOAD AND VALIDATE DATA
+# ------------------------------------------------------------
+
+df = pd.read_csv(CSV_FILE)
+
+df.columns = df.columns.str.strip()
+
+required_columns = [
+    "Model", "User", "Utility",
+    "R_eMBB", "R_URLLC",
+    "L_eMBB", "L_URLLC", "Energy"
+]
+
+missing = [c for c in required_columns if c not in df.columns]
+
+if missing:
+    raise ValueError(f"Missing required columns: {missing}")
+
+numeric_columns = [
+    "User", "Utility", "R_eMBB", "R_URLLC",
+    "L_eMBB", "L_URLLC", "Energy"
+]
+
+for col in numeric_columns:
+    df[col] = pd.to_numeric(df[col], errors="coerce")
+
+df["Model"] = df["Model"].astype(str).str.strip()
+
+df = df.replace([np.inf, -np.inf], np.nan)
+
+df = df.dropna(subset=["Model", "User", "Utility"])
+
+# ------------------------------------------------------------
+# 3. MODEL LABELS
+# ------------------------------------------------------------
+
+model_mapping = {
+    "AAPPO": "AAPPO",
+    "TLDDQN": "TLDDQN",
+    "TLDRL": "TLDDQN",
+    "Meta": "Meta",
+    "MADRL": "MADDPG",
+    "FedDyn": "MADDPG"
+}
+
+df["Algorithm"] = df["Model"].map(model_mapping)
+
+df = df.dropna(subset=["Algorithm"])
+
+algorithms = ["AAPPO", "TLDDQN", "Meta", "MADDPG"]
+
+# ------------------------------------------------------------
+# 4. EXTRACT USER-LEVEL UTILITY
+# ------------------------------------------------------------
+
+utility_data = {}
+
+for algorithm in algorithms:
+
+    model_df = (
+        df[df["Algorithm"] == algorithm]
+        .sort_values("User")
+        .drop_duplicates(subset=["User"], keep="first")
+        .head(MAX_USERS)
+    )
+
+    if model_df.empty:
+        print(f"{algorithm}: No observations found.")
+        continue
+
+    utility_data[algorithm] = (
+        model_df.set_index("User")["Utility"].sort_index()
+    )
+
+    print(f"\n{algorithm}")
+    print("-" * 55)
+
+    print(f"Observations    : {len(model_df)}")
+    print(f"First user      : {model_df['User'].min()}")
+    print(f"Last user       : {model_df['User'].max()}")
+    print(f"Mean utility    : {model_df['Utility'].mean():.6f}")
+    print(f"Median utility  : {model_df['Utility'].median():.6f}")
+    print(f"Std. deviation  : {model_df['Utility'].std():.6f}")
+    print(f"Maximum utility : {model_df['Utility'].max():.6f}")
+    print(f"Minimum utility : {model_df['Utility'].min():.6f}")
+
+if PRIMARY_MODEL not in utility_data or BASELINE_MODEL not in utility_data:
+    raise ValueError("AAPPO and TLDDQN are required.")
+
+# ------------------------------------------------------------
+# 5. OVERALL UTILITY SUMMARY
+# ------------------------------------------------------------
+
+summary_rows = []
+
+for algorithm, values in utility_data.items():
+
+    q1 = values.quantile(0.25)
+    q3 = values.quantile(0.75)
+
+    summary_rows.append({
+
+        "Algorithm": algorithm,
+        "Observations": len(values),
+
+        "Mean Utility": values.mean(),
+        "Median Utility": values.median(),
+
+        "Std Utility": values.std(),
+        "Variance": values.var(),
+
+        "Minimum": values.min(),
+        "Maximum": values.max(),
+
+        "Q1": q1,
+        "Q3": q3,
+        "IQR": q3 - q1,
+
+        "Coefficient of Variation (%)":
+            (values.std() / abs(values.mean()) * 100)
+            if values.mean() != 0 else np.nan
+    })
+
+summary_df = pd.DataFrame(summary_rows)
+
+print("\n" + "=" * 95)
+print("OVERALL UTILITY SUMMARY")
+print("=" * 95)
+
+print(summary_df.to_string(
+    index=False,
+    float_format=lambda x: f"{x:.6f}"
+))
+
+summary_df.to_csv(
+    OUTPUT_DIR / "Utility_Summary.csv",
+    index=False
+)
+
+# ------------------------------------------------------------
+# 6. PREPARE PAIRED OBSERVATIONS
+# ------------------------------------------------------------
+
+paired = pd.concat(
+    [
+        utility_data[PRIMARY_MODEL].rename(PRIMARY_MODEL),
+        utility_data[BASELINE_MODEL].rename(BASELINE_MODEL)
+    ],
+    axis=1,
+    join="inner"
+).dropna().sort_index()
+
+if len(paired) < 2:
+    raise ValueError("Insufficient matched user observations.")
+
+differences = paired[PRIMARY_MODEL] - paired[BASELINE_MODEL]
+
+n = len(differences)
+
+mean_aappo = paired[PRIMARY_MODEL].mean()
+mean_tlddqn = paired[BASELINE_MODEL].mean()
+
+mean_difference = differences.mean()
+median_difference = differences.median()
+
+std_difference = differences.std(ddof=1)
+variance_difference = differences.var(ddof=1)
+
+standard_error = std_difference / np.sqrt(n)
+
+# ------------------------------------------------------------
+# 7. 95% CONFIDENCE INTERVAL
+# ------------------------------------------------------------
+
+critical_t = stats.t.ppf(
+    1 - (1 - CONFIDENCE_LEVEL) / 2,
+    df=n - 1
+)
+
+ci_lower = mean_difference - critical_t * standard_error
+ci_upper = mean_difference + critical_t * standard_error
+
+ci_width = ci_upper - ci_lower
+
+# ------------------------------------------------------------
+# 8. STATISTICAL SIGNIFICANCE TESTS
+# ------------------------------------------------------------
+
+# Paired t-test
+t_statistic, p_value = stats.ttest_rel(
+    paired[PRIMARY_MODEL],
+    paired[BASELINE_MODEL],
+    nan_policy="omit"
+)
+
+# Wilcoxon signed-rank test
+# This is a nonparametric paired comparison.
+
+try:
+
+    wilcoxon_statistic, wilcoxon_p = stats.wilcoxon(
+        differences,
+        alternative="two-sided",
+        zero_method="wilcox"
+    )
+
+except ValueError:
+
+    wilcoxon_statistic = np.nan
+    wilcoxon_p = np.nan
+
+# ------------------------------------------------------------
+# 9. EFFECT SIZE
+# ------------------------------------------------------------
+
+# Cohen's dz for paired observations
+
+cohens_dz = (
+    mean_difference / std_difference
+    if std_difference > 0 else np.nan
+)
+
+# ------------------------------------------------------------
+# 10. RELATIVE IMPROVEMENT
+# ------------------------------------------------------------
+
+relative_improvement = (
+    (mean_aappo - mean_tlddqn) /
+    abs(mean_tlddqn)
+) * 100 if mean_tlddqn != 0 else np.nan
+
+# ------------------------------------------------------------
+# 11. USER-LEVEL PERFORMANCE ANALYSIS
+# ------------------------------------------------------------
+
+positive_count = int((differences > 0).sum())
+negative_count = int((differences < 0).sum())
+tie_count = int((differences == 0).sum())
+
+aappo_win_rate = (positive_count / n) * 100
+tlddqn_win_rate = (negative_count / n) * 100
+tie_rate = (tie_count / n) * 100
+
+# ------------------------------------------------------------
+# 12. PRINT COMPREHENSIVE PAIRED STATISTICS
+# ------------------------------------------------------------
+
+print("\n" + "=" * 85)
+print("PAIRED STATISTICAL ANALYSIS: AAPPO VS TLDDQN")
+print("=" * 85)
+
+print("\n[1] PAIRED DATA INFORMATION")
+print("-" * 85)
+
+print(f"Paired observations             : {n}")
+print(f"First matched user              : {paired.index.min()}")
+print(f"Last matched user               : {paired.index.max()}")
+
+print("\n[2] MEAN UTILITY COMPARISON")
+print("-" * 85)
+
+print(f"Mean AAPPO utility              : {mean_aappo:.6f}")
+print(f"Mean TLDDQN utility             : {mean_tlddqn:.6f}")
+
+print(f"Median AAPPO utility            : {paired[PRIMARY_MODEL].median():.6f}")
+print(f"Median TLDDQN utility           : {paired[BASELINE_MODEL].median():.6f}")
+
+print(f"Relative improvement            : {relative_improvement:.4f}%")
+
+print("\n[3] PAIRED DIFFERENCE STATISTICS")
+print("-" * 85)
+
+print(f"Mean paired difference          : {mean_difference:.6f}")
+print(f"Median paired difference        : {median_difference:.6f}")
+print(f"Standard deviation              : {std_difference:.6f}")
+print(f"Variance                        : {variance_difference:.6f}")
+print(f"Standard error                  : {standard_error:.6f}")
+
+print(f"Minimum difference              : {differences.min():.6f}")
+print(f"Maximum difference              : {differences.max():.6f}")
+
+print(f"25th percentile                 : {differences.quantile(0.25):.6f}")
+print(f"75th percentile                 : {differences.quantile(0.75):.6f}")
+
+print("\n[4] 95% CONFIDENCE INTERVAL")
+print("-" * 85)
+
+print(f"Confidence level                 : {CONFIDENCE_LEVEL * 100:.0f}%")
+print(f"Lower confidence bound           : {ci_lower:.6f}")
+print(f"Upper confidence bound           : {ci_upper:.6f}")
+print(f"Confidence interval width        : {ci_width:.6f}")
+
+print("\n[5] STATISTICAL SIGNIFICANCE")
+print("-" * 85)
+
+print(f"Paired t-statistic               : {t_statistic:.6f}")
+print(f"Paired t-test p-value            : {p_value:.6e}")
+
+print(f"Wilcoxon statistic               : {wilcoxon_statistic:.6f}")
+print(f"Wilcoxon p-value                 : {wilcoxon_p:.6e}")
+
+print("\n[6] EFFECT SIZE")
+print("-" * 85)
+
+print(f"Cohen's dz                       : {cohens_dz:.6f}")
+
+print("\n[7] USER-LEVEL PERFORMANCE")
+print("-" * 85)
+
+print(f"AAPPO outperforms TLDDQN         : {positive_count} ({aappo_win_rate:.2f}%)")
+print(f"TLDDQN outperforms AAPPO         : {negative_count} ({tlddqn_win_rate:.2f}%)")
+print(f"Equal utility                    : {tie_count} ({tie_rate:.2f}%)")
+
+print("\n[8] STATISTICAL INTERPRETATION")
+print("-" * 85)
+
+if ci_lower > 0:
+
+    print("The 95% confidence interval indicates a positive")
+    print("mean utility advantage for AAPPO over TLDDQN.")
+
+elif ci_upper < 0:
+
+    print("The 95% confidence interval indicates a negative")
+    print("mean utility difference for AAPPO relative to TLDDQN.")
+
+else:
+
+    print("The 95% confidence interval includes zero.")
+    print("A positive mean difference is not established at the 95% level.")
+
+if p_value < ALPHA:
+
+    print("Paired t-test: Statistically significant (p < 0.05).")
+
+else:
+
+    print("Paired t-test: Not statistically significant (p >= 0.05).")
+
+if np.isfinite(wilcoxon_p):
+
+    if wilcoxon_p < ALPHA:
+        print("Wilcoxon test: Statistically significant (p < 0.05).")
+    else:
+        print("Wilcoxon test: Not statistically significant (p >= 0.05).")
+
+print("=" * 85)
+
+# ------------------------------------------------------------
+# 13. PLOT CONFIGURATION
+# ------------------------------------------------------------
+
+plt.rcParams.update({
+
+    "font.family": "Times New Roman",
+    "font.size": 20,
+
+    "axes.labelsize": 21,
+    "xtick.labelsize": 18,
+    "ytick.labelsize": 18,
+
+    "legend.fontsize": 17,
+
+    "axes.linewidth": 1.5,
+
+    "savefig.dpi": 600
+})
+
+styles = {
+
+    "AAPPO": {
+        "marker": "o",
+        "linestyle": "-",
+        "linewidth": 2.8,
+        "color": "darkblue"
+    },
+
+    "TLDDQN": {
+        "marker": "s",
+        "linestyle": "--",
+        "linewidth": 2.8,
+        "color": "darkred"
+    },
+
+    "Meta": {
+        "marker": "^",
+        "linestyle": "-.",
+        "linewidth": 2.5,
+        "color": "darkgreen"
+    },
+
+    "MADDPG": {
+        "marker": "D",
+        "linestyle": ":",
+        "linewidth": 2.5,
+        "color": "darkorange"
+    }
+}
+
+# ------------------------------------------------------------
+# 14. UTILITY COMPARISON PLOT
+# ------------------------------------------------------------
+
+fig, ax = plt.subplots(figsize=(12, 7))
+
+# Plot all algorithms
+
+for algorithm in algorithms:
+
+    if algorithm not in utility_data:
+        continue
+
+    values = utility_data[algorithm]
+
+    ax.plot(
+
+        values.index,
+        values.values,
+
+        label=algorithm,
+
+        marker=styles[algorithm]["marker"],
+
+        linestyle=styles[algorithm]["linestyle"],
+
+        linewidth=styles[algorithm]["linewidth"],
+
+        color=styles[algorithm]["color"],
+
+        markersize=5,
+
+        markevery=25,
+
+        zorder=3
+    )
+
+# ------------------------------------------------------------
+# 15. EXPLICIT BROWN SHADED DIFFERENCE
+# ------------------------------------------------------------
+
+# The paired observations ensure that both curves are
+# aligned using exactly the same user indices.
+
+x = paired.index.to_numpy()
+
+y_aappo = paired[PRIMARY_MODEL].to_numpy()
+
+y_tlddqn = paired[BASELINE_MODEL].to_numpy()
+
+ax.fill_between(
+
+    x,
+
+    y_aappo,
+
+    y_tlddqn,
+
+    color="saddlebrown",       # EXPLICIT BROWN COLOR
+
+    alpha=0.30,
+
+    interpolate=True,
+
+    label="AAPPO-TLDDQN Utility Gap",
+
+    zorder=2
+)
+
+# ------------------------------------------------------------
+# 16. AXIS AND LEGEND FORMATTING
+# ------------------------------------------------------------
+
+ax.set_xlabel("Number of Users")
+
+ax.set_ylabel("Utility")
+
+ax.set_xlim(left=0)
+
+ax.set_ylim(bottom=0)
+
+ax.grid(
+
+    True,
+
+    linestyle="--",
+
+    linewidth=0.7,
+
+    alpha=0.6,
+
+    zorder=0
+)
+
+ax.legend(
+
+    loc="upper center",
+
+    bbox_to_anchor=(0.5, 1.18),
+
+    ncol=3,
+
+    frameon=True,
+
+    edgecolor="black"
+
+)
+
+plt.tight_layout()
+
+# ------------------------------------------------------------
+# 17. SAVE PUBLICATION-QUALITY FIGURES
+# ------------------------------------------------------------
+
+png_path = OUTPUT_DIR / "Utility_Comparison_500Usersa.png"
+
+eps_path = OUTPUT_DIR / "Utility_Comparison_500Usersa.eps"
+
+fig.savefig(
+
+    png_path,
+
+    dpi=600,
+
+    bbox_inches="tight"
+)
+
+fig.savefig(
+
+    eps_path,
+
+    format="eps",
+
+    dpi=600,
+
+    bbox_inches="tight"
+)
+
+plt.show()
+
+plt.close(fig)
+
+# ------------------------------------------------------------
+# 18. SAVE PAIRED STATISTICAL RESULTS
+# ------------------------------------------------------------
+
+statistics_df = pd.DataFrame([{
+
+    "Paired Observations": n,
+
+    "Mean AAPPO Utility": mean_aappo,
+
+    "Mean TLDDQN Utility": mean_tlddqn,
+
+    "Mean Difference": mean_difference,
+
+    "Median Difference": median_difference,
+
+    "Std Difference": std_difference,
+
+    "Variance Difference": variance_difference,
+
+    "Standard Error": standard_error,
+
+    "CI Confidence Level": CONFIDENCE_LEVEL,
+
+    "CI Lower": ci_lower,
+
+    "CI Upper": ci_upper,
+
+    "CI Width": ci_width,
+
+    "Relative Improvement (%)": relative_improvement,
+
+    "Paired T Statistic": t_statistic,
+
+    "Paired T-test P Value": p_value,
+
+    "Wilcoxon Statistic": wilcoxon_statistic,
+
+    "Wilcoxon P Value": wilcoxon_p,
+
+    "Cohen Dz": cohens_dz,
+
+    "AAPPO Wins": positive_count,
+
+    "TLDDQN Wins": negative_count,
+
+    "Ties": tie_count,
+
+    "AAPPO Win Rate (%)": aappo_win_rate,
+
+    "TLDDQN Win Rate (%)": tlddqn_win_rate,
+
+    "Tie Rate (%)": tie_rate
+
+}])
+
+statistics_df.to_csv(
+
+    OUTPUT_DIR / "AAPPO_TLDDQN_Paired_Statisticsa.csv",
+
+    index=False
+)
+
+# ------------------------------------------------------------
+# 19. SAVE USER-LEVEL PAIRED DIFFERENCES
+# ------------------------------------------------------------
+
+paired_output = paired.copy()
+
+paired_output["Utility_Difference"] = differences
+
+paired_output["Relative_Difference_Per_User_Percent"] = np.where(
+
+    paired_output[BASELINE_MODEL] != 0,
+
+    (paired_output["Utility_Difference"] /
+     paired_output[BASELINE_MODEL].abs()) * 100,
+
+    np.nan
+)
+
+paired_output["AAPPO_Outperforms"] = (
+    paired_output["Utility_Difference"] > 0
+)
+
+paired_output.to_csv(
+
+    OUTPUT_DIR / "AAPPO_TLDDQN_Paired_Utility_Dataa.csv"
+)
+
+# ------------------------------------------------------------
+# 20. SAVE DATA COVERAGE
+# ------------------------------------------------------------
+
+coverage_rows = []
+
+for algorithm, values in utility_data.items():
+
+    coverage_rows.append({
+
+        "Algorithm": algorithm,
+
+        "Observations": len(values),
+
+        "First User": values.index.min(),
+
+        "Last User": values.index.max(),
+
+        "Mean Utility": values.mean(),
+
+        "Median Utility": values.median(),
+
+        "Std Utility": values.std()
+
+    })
+
+coverage_df = pd.DataFrame(coverage_rows)
+
+coverage_df.to_csv(
+
+    OUTPUT_DIR / "Utility_Data_Coverage.csv",
+
+    index=False
+)
+
+# ------------------------------------------------------------
+# 21. SAVE PAIRED DIFFERENCE DISTRIBUTION
+# ------------------------------------------------------------
+
+difference_summary = pd.DataFrame({
+
+    "Statistic": [
+
+        "Mean",
+        "Median",
+        "Standard Deviation",
+        "Variance",
+        "Minimum",
+        "Maximum",
+        "25th Percentile",
+        "75th Percentile",
+        "Positive Differences",
+        "Negative Differences",
+        "Zero Differences"
+
+    ],
+
+    "Value": [
+
+        differences.mean(),
+        differences.median(),
+        differences.std(),
+        differences.var(),
+        differences.min(),
+        differences.max(),
+        differences.quantile(0.25),
+        differences.quantile(0.75),
+        positive_count,
+        negative_count,
+        tie_count
+
+    ]
+
+})
+
+difference_summary.to_csv(
+
+    OUTPUT_DIR / "Paired_Difference_Distribution.csv",
+
+    index=False
+)
+
+# ------------------------------------------------------------
+# 22. FINAL OUTPUT
+# ------------------------------------------------------------
+
+print("\n" + "=" * 85)
+
+print("ALL STATISTICAL ANALYSIS COMPLETED SUCCESSFULLY")
+
+print("=" * 85)
+
+print(f"\nOutput directory:\n{OUTPUT_DIR}")
+
+print("\nGenerated files:")
+
+for file in sorted(OUTPUT_DIR.iterdir()):
+
+    if file.is_file():
+
+        print(f"  {file.name}")
+
+print("\nFigure formats: PNG (600 DPI) and EPS")
+print("Shaded AAPPO-TLDDQN difference: BROWN")
