@@ -1,0 +1,23 @@
+==========================================================================================
+FINAL COMPARATIVE PERFORMANCE
+==========================================================================================
+
+TOTAL_LOSS
+MAPPO w/KL : 3.866669e+08
+MAPPO wo/KL: 1.2411097e+11
+Relative improvement: 99.6885%
+
+ACTOR_LOSS
+MAPPO w/KL : -121.39557
+MAPPO wo/KL: -3704.4594
+Relative improvement: -96.7230%
+
+CRITIC_LOSS
+MAPPO w/KL : 3.8666701e+08
+MAPPO wo/KL: 1.2411097e+11
+Relative improvement: 99.6885%
+
+EPISODE_REWARD
+MAPPO w/KL : 17.5018
+MAPPO wo/KL: 8.6778
+Relative improvement: 101.6848%
