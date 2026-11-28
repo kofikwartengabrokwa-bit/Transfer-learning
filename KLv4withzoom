@@ -1,0 +1,1026 @@
+
+# ============================================================
+# MAPPO WITH KL vs WITHOUT KL REGULARIZATION
+# FIRST 120 TRAINING UPDATES
+# Statistical analysis and standard boxed plots
+# ============================================================
+
+from google.colab import drive
+drive.mount('/content/drive')
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+from pathlib import Path
+from scipy import stats
+from matplotlib.patches import Patch
+from matplotlib.lines import Line2D
+import warnings
+
+warnings.filterwarnings("ignore")
+
+# ============================================================
+# 1. CONFIGURATION
+# ============================================================
+
+LOG_DIR = Path("/content/drive/MyDrive/KL")
+
+FILE = LOG_DIR / "MAPPO_training_statistics_lr_0.001_batch_642.csv"
+
+OUTPUT_DIR = LOG_DIR / "MAPPO_KL_First_120_Updates"
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+MODEL_KL = "MAPPO_w_KL"
+MODEL_NO_KL = "MAPPO_w_o_KL"
+
+MAX_UPDATES = 1000
+WINDOW = 10
+X_TICK_INTERVAL = 100
+
+METRICS = [
+    "total_loss",
+    "actor_loss",
+    "critic_loss",
+    "kl_loss",
+    "entropy",
+    "episode_reward"
+]
+
+COLOR_KL = "blue"
+COLOR_NO_KL = "red"
+SHADE_COLOR = "black"
+
+# Standard, moderate publication font settings
+plt.rcParams.update({
+    "font.family": "Times New Roman",
+    "font.size": 14,
+    "axes.labelsize": 18,
+    "axes.labelweight": "normal",
+    "xtick.labelsize": 18,
+    "ytick.labelsize": 18,
+    "legend.fontsize": 21,
+    "axes.linewidth": 0.9,
+    "figure.dpi": 150,
+    "savefig.dpi": 600,
+    "lines.linewidth": 2.0
+})
+
+# ============================================================
+# 2. LOAD DATA
+# ============================================================
+
+if not FILE.exists():
+    raise FileNotFoundError(f"CSV file not found: {FILE}")
+
+df = pd.read_csv(FILE)
+
+required_columns = [
+    "algorithm", "update", "total_loss",
+    "actor_loss", "critic_loss", "kl_loss",
+    "entropy", "episode_reward", "timestep"
+]
+
+missing = [c for c in required_columns if c not in df.columns]
+
+if missing:
+    raise ValueError(f"Missing columns: {missing}")
+
+for col in required_columns:
+    if col != "algorithm":
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+
+df = df.dropna(subset=required_columns)
+
+# ============================================================
+# 3. EXTRACT FIRST 120 UPDATES
+# ============================================================
+
+df = df.sort_values(["algorithm", "update"])
+
+df_kl = df[
+    (df["algorithm"] == MODEL_KL) &
+    (df["update"] <= MAX_UPDATES)
+].copy()
+
+df_no_kl = df[
+    (df["algorithm"] == MODEL_NO_KL) &
+    (df["update"] <= MAX_UPDATES)
+].copy()
+
+df_kl = df_kl.drop_duplicates("update", keep="first")
+df_no_kl = df_no_kl.drop_duplicates("update", keep="first")
+
+if df_kl.empty or df_no_kl.empty:
+    raise ValueError("No observations found for one or both algorithms.")
+
+print("\n" + "="*75)
+print("FIRST 120 TRAINING UPDATES")
+print("="*75)
+
+print("MAPPO w/KL observations:", len(df_kl))
+print("MAPPO wo/KL observations:", len(df_no_kl))
+
+print("MAPPO w/KL update range:",
+      df_kl["update"].min(), "-", df_kl["update"].max())
+
+print("MAPPO wo/KL update range:",
+      df_no_kl["update"].min(), "-", df_no_kl["update"].max())
+
+# ============================================================
+# 4. ALIGN BOTH ALGORITHMS BY UPDATE
+# ============================================================
+
+paired = pd.merge(
+    df_kl[["update"] + METRICS],
+    df_no_kl[["update"] + METRICS],
+    on="update",
+    suffixes=("_KL", "_NoKL"),
+    how="inner"
+).sort_values("update")
+
+print("\nMatched training updates:", len(paired))
+
+# ============================================================
+# 5. DESCRIPTIVE STATISTICS
+# ============================================================
+
+def calculate_statistics(data):
+
+    data = np.asarray(data, dtype=float)
+    data = data[np.isfinite(data)]
+
+    n = len(data)
+
+    if n < 2:
+        raise ValueError("At least two observations are required.")
+
+    mean = np.mean(data)
+    std = np.std(data, ddof=1)
+    sem = stats.sem(data)
+
+    critical = stats.t.ppf(0.975, n - 1)
+
+    return {
+        "N": n,
+        "Mean": mean,
+        "Median": np.median(data),
+        "Standard_Deviation": std,
+        "Variance": np.var(data, ddof=1),
+        "Standard_Error": sem,
+        "CI95_Lower": mean - critical * sem,
+        "CI95_Upper": mean + critical * sem,
+        "Minimum": np.min(data),
+        "Maximum": np.max(data),
+        "Q25": np.percentile(data, 25),
+        "Q75": np.percentile(data, 75)
+    }
+
+
+statistics_results = []
+
+for metric in METRICS:
+
+    s_kl = calculate_statistics(df_kl[metric])
+    s_no = calculate_statistics(df_no_kl[metric])
+
+    statistics_results.append({
+        "Metric": metric,
+        **{f"KL_{k}": v for k, v in s_kl.items()},
+        **{f"NoKL_{k}": v for k, v in s_no.items()}
+    })
+
+statistics_df = pd.DataFrame(statistics_results)
+
+print("\n" + "="*85)
+print("DESCRIPTIVE STATISTICS")
+print("="*85)
+
+for metric in METRICS:
+
+    s1 = calculate_statistics(df_kl[metric])
+    s2 = calculate_statistics(df_no_kl[metric])
+
+    print(f"\n{metric.upper()}")
+
+    print(
+        f"MAPPO w/KL: Mean={s1['Mean']:.8g}, "
+        f"SD={s1['Standard_Deviation']:.8g}, "
+        f"95% CI=[{s1['CI95_Lower']:.8g}, "
+        f"{s1['CI95_Upper']:.8g}]"
+    )
+
+    print(
+        f"MAPPO wo/KL: Mean={s2['Mean']:.8g}, "
+        f"SD={s2['Standard_Deviation']:.8g}, "
+        f"95% CI=[{s2['CI95_Lower']:.8g}, "
+        f"{s2['CI95_Upper']:.8g}]"
+    )
+
+# ============================================================
+# 6. PAIRED STATISTICAL TESTS
+# ============================================================
+
+test_results = []
+
+for metric in METRICS:
+
+    a = paired[f"{metric}_KL"].to_numpy()
+    b = paired[f"{metric}_NoKL"].to_numpy()
+
+    difference = b - a
+    n = len(difference)
+
+    if n < 2:
+        continue
+
+    mean_diff = np.mean(difference)
+    std_diff = np.std(difference, ddof=1)
+    sem_diff = stats.sem(difference)
+
+    critical = stats.t.ppf(0.975, n - 1)
+
+    ci_low = mean_diff - critical * sem_diff
+    ci_high = mean_diff + critical * sem_diff
+
+    t_stat, p_value = stats.ttest_rel(b, a)
+
+    if np.all(difference == 0):
+        w_stat, w_p = 0, 1.0
+    else:
+        try:
+            w_stat, w_p = stats.wilcoxon(difference)
+        except ValueError:
+            w_stat, w_p = np.nan, np.nan
+
+    cohens_dz = (
+        mean_diff / std_diff if std_diff > 0 else np.nan
+    )
+
+    baseline = np.mean(b)
+
+    improvement = (
+        mean_diff / abs(baseline) * 100
+        if abs(baseline) > 1e-12 else np.nan
+    )
+
+    test_results.append({
+        "Metric": metric,
+        "Mean_Difference_NoKL_minus_KL": mean_diff,
+        "Difference_SD": std_diff,
+        "Difference_CI95_Lower": ci_low,
+        "Difference_CI95_Upper": ci_high,
+        "Paired_t_statistic": t_stat,
+        "Paired_t_p_value": p_value,
+        "Wilcoxon_p_value": w_p,
+        "Cohens_dz": cohens_dz,
+        "Relative_Improvement_Percent": improvement
+    })
+
+test_df = pd.DataFrame(test_results)
+
+print("\n" + "="*85)
+print("PAIRED STATISTICAL TESTS")
+print("="*85)
+
+print(test_df.to_string(index=False))
+
+# ============================================================
+# 7. TRAINING STABILITY
+# ============================================================
+
+def calculate_stability(data):
+
+    data = np.asarray(data, dtype=float)
+
+    mean = np.mean(data)
+    std = np.std(data, ddof=1)
+
+    cv = (
+        std / abs(mean) * 100
+        if abs(mean) > 1e-12 else np.nan
+    )
+
+    changes = np.diff(data)
+
+    return {
+        "Mean": mean,
+        "Standard_Deviation": std,
+        "Coefficient_of_Variation_Percent": cv,
+        "Mean_Absolute_Change": np.mean(np.abs(changes)),
+        "Oscillation": np.std(changes, ddof=1),
+        "Trend_Slope": stats.linregress(
+            np.arange(len(data)), data
+        ).slope
+    }
+
+
+stability_results = []
+
+for metric in METRICS:
+
+    s1 = calculate_stability(df_kl[metric])
+    s2 = calculate_stability(df_no_kl[metric])
+
+    stability_results.append({
+        "Metric": metric,
+        **{f"KL_{k}": v for k, v in s1.items()},
+        **{f"NoKL_{k}": v for k, v in s2.items()}
+    })
+
+stability_df = pd.DataFrame(stability_results)
+
+print("\n" + "="*85)
+print("TRAINING STABILITY")
+print("="*85)
+
+print(stability_df.to_string(index=False))
+
+# ============================================================
+# 8. MOVING AVERAGE
+# ============================================================
+
+def moving_average(data, window=10):
+
+    return pd.Series(data).rolling(
+        window=window,
+        min_periods=1
+    ).mean().to_numpy()
+
+
+
+# ============================================================
+# 9. COMMON PLOT FORMATTING
+# ============================================================
+
+from mpl_toolkits.axes_grid1.inset_locator import (
+    inset_axes, mark_inset
+)
+
+metric_labels = {
+    "total_loss": "Loss",
+    "actor_loss": "Loss",
+    "critic_loss": "Loss",
+    "kl_loss": "KL Divergence Loss",
+    "entropy": "Policy Entropy",
+    "episode_reward": "Episode Reward"
+}
+
+def format_axis(ax, ylabel):
+
+    ax.set_xlim(1, MAX_UPDATES)
+
+    ticks = np.arange(
+        10, MAX_UPDATES + 1, X_TICK_INTERVAL
+    )
+
+    ax.set_xticks(ticks)
+    ax.set_xticklabels([str(t) for t in ticks])
+
+    ax.set_xlabel("Training Updates", labelpad=10)
+    ax.set_ylabel(ylabel, labelpad=10)
+
+    ax.tick_params(
+        axis="both",
+        direction="in",
+        length=6,
+        width=1.0,
+        pad=7
+    )
+
+    ax.grid(
+        True,
+        linestyle="--",
+        linewidth=0.6,
+        alpha=0.35
+    )
+
+    # Standard boxed graph
+    for spine in ax.spines.values():
+        spine.set_visible(True)
+        spine.set_linewidth(1.0)
+        spine.set_color("black")
+
+
+# ============================================================
+# 10. LEGENDS
+# ============================================================
+
+curve_legend = [
+    Line2D(
+        [0], [0],
+        color=COLOR_KL,
+        linewidth=2.8,
+        linestyle="-",
+        label="MAPPO w/KL"
+    ),
+    Line2D(
+        [0], [0],
+        color=COLOR_NO_KL,
+        linewidth=2.8,
+        linestyle="--",
+        label="MAPPO wo/KL"
+    )
+]
+
+shade_legend = [
+    Patch(
+        facecolor=SHADE_COLOR,
+        edgecolor=SHADE_COLOR,
+        alpha=0.15,
+        label="Convergence Interval"
+    )
+]
+
+
+def add_two_legends(ax):
+
+    legend1 = ax.legend(
+        handles=curve_legend,
+        loc="upper left",
+        frameon=True,
+        edgecolor="black",
+        framealpha=1.0
+    )
+
+    ax.add_artist(legend1)
+
+    ax.legend(
+        handles=shade_legend,
+        loc="upper right",
+        frameon=True,
+        edgecolor="black",
+        framealpha=1.0
+    )
+
+
+# ============================================================
+# 11. AUTOMATIC ZOOM REGION IDENTIFICATION
+# ============================================================
+
+def identify_zoom_region(x, y1, y2, window=20):
+
+    """
+    Identify the window with the greatest average absolute
+    separation between the two smoothed model trajectories.
+
+    This makes the inset focus on a meaningful region where
+    the two models differ most.
+    """
+
+    x = np.asarray(x)
+    y1 = np.asarray(y1)
+    y2 = np.asarray(y2)
+
+    n = len(x)
+    window = min(window, n)
+
+    separation = np.abs(y1 - y2)
+
+    if n <= window:
+        start = 0
+    else:
+        average_separation = np.convolve(
+            separation,
+            np.ones(window) / window,
+            mode="valid"
+        )
+
+        start = int(np.argmax(average_separation))
+
+    end = min(start + window, n)
+
+    return start, end
+
+
+
+# ============================================================
+# REVISED ZOOM FUNCTION
+# No protruding connector lines
+# Zoom-selection rectangle stays inside the main graph
+# ============================================================
+
+from mpl_toolkits.axes_grid1.inset_locator import inset_axes
+from matplotlib.patches import Rectangle
+
+def plot_with_zoom(
+    ax,
+    x,
+    y1,
+    y2,
+    ylabel,
+    zoom_window=20
+):
+
+    x = np.asarray(x)
+    y1 = np.asarray(y1)
+    y2 = np.asarray(y2)
+
+    # --------------------------------------------------------
+    # 1. MAIN GRAPH
+    # --------------------------------------------------------
+
+    ax.fill_between(
+        x,
+        y1,
+        y2,
+        color=SHADE_COLOR,
+        alpha=0.15,
+        linewidth=0,
+        zorder=1
+    )
+
+    ax.plot(
+        x,
+        y1,
+        color=COLOR_KL,
+        linewidth=2.8,
+        linestyle="-",
+        label="_nolegend_",
+        zorder=3
+    )
+
+    ax.plot(
+        x,
+        y2,
+        color=COLOR_NO_KL,
+        linewidth=2.8,
+        linestyle="--",
+        label="_nolegend_",
+        zorder=3
+    )
+
+    format_axis(ax, ylabel)
+
+    # --------------------------------------------------------
+    # 2. IDENTIFY REGION WITH LARGEST SEPARATION
+    # --------------------------------------------------------
+
+    start, end = identify_zoom_region(
+        x, y1, y2, window=zoom_window
+    )
+
+    x_zoom = x[start:end]
+    y1_zoom = y1[start:end]
+    y2_zoom = y2[start:end]
+
+    if len(x_zoom) < 2:
+        add_two_legends(ax)
+        return
+
+    x_min = x_zoom[0]
+    x_max = x_zoom[-1]
+
+    x_margin = max(
+        (x_max - x_min) * 0.08,
+        1
+    )
+
+    y_min = min(
+        np.min(y1_zoom),
+        np.min(y2_zoom)
+    )
+
+    y_max = max(
+        np.max(y1_zoom),
+        np.max(y2_zoom)
+    )
+
+    y_range = y_max - y_min
+
+    if y_range < 1e-12:
+        y_range = max(abs(y_max), 1.0) * 0.05
+
+    y_margin = y_range * 0.30
+
+    zoom_x_left = max(x[0], x_min - x_margin)
+    zoom_x_right = min(x[-1], x_max + x_margin)
+
+    zoom_y_bottom = y_min - y_margin
+    zoom_y_top = y_max + y_margin
+
+    # --------------------------------------------------------
+    # 3. HIGHLIGHT ZOOM REGION ON MAIN GRAPH
+    # --------------------------------------------------------
+
+    zoom_rectangle = Rectangle(
+        (zoom_x_left, zoom_y_bottom),
+        zoom_x_right - zoom_x_left,
+        zoom_y_top - zoom_y_bottom,
+        linewidth=1.8,
+        edgecolor="black",
+        facecolor="none",
+        linestyle="-",
+        zorder=5,
+        clip_on=True
+    )
+
+    ax.add_patch(zoom_rectangle)
+
+    # --------------------------------------------------------
+    # 4. MAGNIFIED INSET
+    # --------------------------------------------------------
+
+    axins = inset_axes(
+        ax,
+        width="46%",
+        height="43%",
+        loc="lower right",
+        borderpad=2.0
+    )
+
+    axins.set_facecolor("#FFFDF5")
+
+    axins.fill_between(
+        x,
+        y1,
+        y2,
+        color="black",
+        alpha=0.18,
+        linewidth=0,
+        zorder=1
+    )
+
+    axins.plot(
+        x,
+        y1,
+        color=COLOR_KL,
+        linewidth=3.2,
+        linestyle="-",
+        zorder=3
+    )
+
+    axins.plot(
+        x,
+        y2,
+        color=COLOR_NO_KL,
+        linewidth=3.2,
+        linestyle="--",
+        zorder=3
+    )
+
+    axins.set_xlim(
+        zoom_x_left,
+        zoom_x_right
+    )
+
+    axins.set_ylim(
+        zoom_y_bottom,
+        zoom_y_top
+    )
+
+    axins.tick_params(
+        axis="both",
+        labelsize=10,
+        direction="in",
+        length=4,
+        width=1.0,
+        pad=3
+    )
+
+    axins.grid(
+        True,
+        linestyle=":",
+        linewidth=0.6,
+        alpha=0.5
+    )
+
+    for spine in axins.spines.values():
+        spine.set_visible(True)
+        spine.set_linewidth(1.8)
+        spine.set_color("black")
+
+    axins.set_title(
+        "Magnified View",
+        fontsize=12,
+        fontweight="bold",
+        pad=5
+    )
+
+    # --------------------------------------------------------
+    # 5. KEEP INSET AND MAIN GRAPH WITHIN THEIR BOUNDARIES
+    # --------------------------------------------------------
+
+    # Clip the zoom-selection rectangle to the main axes.
+    zoom_rectangle.set_clip_path(ax.patch)
+
+    # No mark_inset() or external connector lines.
+    # The rectangle identifies the exact region magnified
+    # in the inset.
+
+    print(
+        f"{ylabel}: magnified updates "
+        f"{x_min} to {x_max}"
+    )
+
+    add_two_legends(ax)
+
+
+# ============================================================
+# 13. INDIVIDUAL METRIC PLOTS WITH ZOOMED INSETS
+# ============================================================
+
+for metric in METRICS:
+
+    fig, ax = plt.subplots(figsize=(14, 8))
+
+    x = df_kl["update"].to_numpy()
+
+    y1 = moving_average(
+        df_kl[metric].to_numpy(),
+        WINDOW
+    )
+
+    y2 = moving_average(
+        df_no_kl[metric].to_numpy(),
+        WINDOW
+    )
+
+    plot_with_zoom(
+        ax=ax,
+        x=x,
+        y1=y1,
+        y2=y2,
+        ylabel=metric_labels[metric],
+        zoom_window=20
+    )
+
+    fig.tight_layout(pad=2.0)
+
+    fig.savefig(
+        OUTPUT_DIR / f"{metric}_First120_Zoom.eps",
+        dpi=600,
+        bbox_inches="tight"
+    )
+
+    fig.savefig(
+        OUTPUT_DIR / f"{metric}_First120_Zoom.eps",
+        format="eps",
+        dpi=600,
+        bbox_inches="tight"
+    )
+
+    plt.show()
+    plt.close(fig)
+
+
+# ============================================================
+# 14. ACTOR AND CRITIC LOSS WITH ZOOMED INSETS
+# ============================================================
+
+fig, axes = plt.subplots(
+    1,
+    2,
+    figsize=(19, 8),
+    sharex=True
+)
+
+for ax, metric, label in zip(
+    axes,
+    ["actor_loss", "critic_loss"],
+    ["Actor Loss", "Critic Loss"]
+):
+
+    x = df_kl["update"].to_numpy()
+
+    y1 = moving_average(
+        df_kl[metric].to_numpy(),
+        WINDOW
+    )
+
+    y2 = moving_average(
+        df_no_kl[metric].to_numpy(),
+        WINDOW
+    )
+
+    plot_with_zoom(
+        ax=ax,
+        x=x,
+        y1=y1,
+        y2=y2,
+        ylabel=label,
+        zoom_window=20
+    )
+
+fig.tight_layout(pad=2.5)
+
+fig.savefig(
+    OUTPUT_DIR / "Actor_Critic_First120_Zoom.png",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+fig.savefig(
+    OUTPUT_DIR / "Actor_Critic_First120_Zoom.eps",
+    format="eps",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+plt.show()
+plt.close(fig)
+
+# ============================================================
+# 13. MEAN AND 95% CI COMPARISON
+# ============================================================
+
+for metric in [
+    "total_loss",
+    "actor_loss",
+    "critic_loss",
+    "episode_reward"
+]:
+
+    s1 = calculate_statistics(df_kl[metric])
+    s2 = calculate_statistics(df_no_kl[metric])
+
+    means = [s1["Mean"], s2["Mean"]]
+
+    errors = [
+        [
+            s1["Mean"] - s1["CI95_Lower"],
+            s2["Mean"] - s2["CI95_Lower"]
+        ],
+        [
+            s1["CI95_Upper"] - s1["Mean"],
+            s2["CI95_Upper"] - s2["Mean"]
+        ]
+    ]
+
+    fig, ax = plt.subplots(figsize=(8, 6))
+
+    ax.bar(
+        ["MAPPO w/KL", "MAPPO wo/KL"],
+        means,
+        yerr=errors,
+        capsize=6,
+        width=0.55,
+        color=[COLOR_KL, COLOR_NO_KL],
+        edgecolor="black",
+        linewidth=0.9,
+        error_kw={
+            "elinewidth": 1.0,
+            "capthick": 1.0
+        }
+    )
+
+    ax.set_ylabel(metric_labels[metric])
+    ax.tick_params(
+        axis="both",
+        direction="in",
+        length=4,
+        width=0.8
+    )
+
+    ax.grid(
+        axis="y",
+        linestyle=":",
+        linewidth=0.6,
+        alpha=0.35
+    )
+
+    # Standard boxed graph
+    for spine in ax.spines.values():
+        spine.set_visible(True)
+        spine.set_linewidth(0.9)
+        spine.set_color("black")
+
+    fig.tight_layout()
+
+    fig.savefig(
+        OUTPUT_DIR / f"{metric}_Mean_95CI_First120m1.png",
+        dpi=600,
+        bbox_inches="tight"
+    )
+
+    fig.savefig(
+        OUTPUT_DIR / f"{metric}_Mean_95CI_First120m1.eps",
+        format="eps",
+        dpi=600,
+        bbox_inches="tight"
+    )
+
+    plt.show()
+    plt.close(fig)
+
+
+# ============================================================
+# 14. EARLY TRAINING CONVERGENCE
+# ============================================================
+
+def convergence_analysis(data):
+
+    data = np.asarray(data, dtype=float)
+
+    n = max(1, len(data) // 10)
+
+    first = np.mean(data[:n])
+    last = np.mean(data[-n:])
+
+    reduction = (
+        (first - last) / abs(first) * 100
+        if abs(first) > 1e-12 else np.nan
+    )
+
+    return {
+        "Initial_10_Percent_Mean": first,
+        "Final_10_Percent_Mean": last,
+        "Reduction_Percent": reduction
+    }
+
+
+convergence_results = []
+
+for metric in ["total_loss", "actor_loss", "critic_loss"]:
+
+    a = convergence_analysis(df_kl[metric])
+    b = convergence_analysis(df_no_kl[metric])
+
+    convergence_results.append({
+        "Metric": metric,
+        **{f"KL_{k}": v for k, v in a.items()},
+        **{f"NoKL_{k}": v for k, v in b.items()}
+    })
+
+convergence_df = pd.DataFrame(convergence_results)
+
+print("\n" + "="*85)
+print("EARLY TRAINING CONVERGENCE")
+print("="*85)
+
+print(convergence_df.to_string(index=False))
+
+
+# ============================================================
+# 15. EXPORT RESULTS
+# ============================================================
+
+statistics_df.to_csv(
+    OUTPUT_DIR / "Descriptive_Statistics_First120.csv",
+    index=False
+)
+
+test_df.to_csv(
+    OUTPUT_DIR / "Statistical_Tests_First120m.csv",
+    index=False
+)
+
+stability_df.to_csv(
+    OUTPUT_DIR / "Training_Stability_First120m.csv",
+    index=False
+)
+
+convergence_df.to_csv(
+    OUTPUT_DIR / "Convergence_Analysis_First120m.csv",
+    index=False
+)
+
+paired.to_csv(
+    OUTPUT_DIR / "Matched_Updates_First120m.csv",
+    index=False
+)
+
+
+# ============================================================
+# 16. FINAL SUMMARY
+# ============================================================
+
+print("\n" + "="*85)
+print("FINAL SUMMARY: FIRST 120 TRAINING UPDATES")
+print("="*85)
+
+for metric in [
+    "total_loss",
+    "actor_loss",
+    "critic_loss",
+    "episode_reward"
+]:
+
+    mean_kl = df_kl[metric].mean()
+    mean_no = df_no_kl[metric].mean()
+
+    if metric == "episode_reward":
+        improvement = (
+            (mean_kl - mean_no) / abs(mean_no) * 100
+            if abs(mean_no) > 1e-12 else np.nan
+        )
+    else:
+        improvement = (
+            (mean_no - mean_kl) / abs(mean_no) * 100
+            if abs(mean_no) > 1e-12 else np.nan
+        )
+
+    print(f"\n{metric.upper()}")
+    print(f"MAPPO w/KL : {mean_kl:.8g}")
+    print(f"MAPPO wo/KL: {mean_no:.8g}")
+    print(f"Relative improvement: {improvement:.4f}%")
+
+print("\nResults saved to:")
+print(OUTPUT_DIR)
+
+print("\nGenerated files:")
+
+for f in sorted(OUTPUT_DIR.iterdir()):
+    print(f.name)
+
+print("\nANALYSIS COMPLETED.")
