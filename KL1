@@ -1,0 +1,748 @@
+
+# ============================================================
+# MAPPO WITH KL vs WITHOUT KL REGULARIZATION
+# COMPLETE STATISTICAL ANALYSIS
+# ============================================================
+
+from google.colab import drive
+drive.mount('/content/drive')
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from pathlib import Path
+from scipy import stats
+import warnings
+
+warnings.filterwarnings("ignore")
+
+# ============================================================
+# 1. CONFIGURATION
+# ============================================================
+
+LOG_DIR = Path("/content/drive/MyDrive/KL")
+
+FILE = LOG_DIR / "MAPPO_training_statistics_lr_0.001_batch_642.csv"
+
+OUTPUT_DIR = LOG_DIR / "MAPPO_KL_Statistical_Analysis"
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+MODEL_KL = "MAPPO_w_KL"
+MODEL_NO_KL = "MAPPO_w_o_KL"
+
+METRICS = [
+    "total_loss",
+    "actor_loss",
+    "critic_loss",
+    "kl_loss",
+    "entropy",
+    "episode_reward"
+]
+
+WINDOW = 25
+BOOTSTRAP_ITERATIONS = 10000
+
+plt.rcParams.update({
+    "font.family": "Times New Roman",
+    "font.size": 17,
+    "axes.labelsize": 20,
+    "xtick.labelsize": 17,
+    "ytick.labelsize": 17,
+    "legend.fontsize": 16,
+    "axes.linewidth": 1.3,
+    "figure.dpi": 150,
+    "savefig.dpi": 600
+})
+
+# ============================================================
+# 2. LOAD DATA
+# ============================================================
+
+df = pd.read_csv(FILE)
+
+print("\n" + "="*75)
+print("MAPPO KL REGULARIZATION ANALYSIS")
+print("="*75)
+
+print("\nDataset shape:", df.shape)
+
+print("\nAlgorithm counts:")
+print(df["algorithm"].value_counts())
+
+print("\nMissing values:")
+print(df.isnull().sum())
+
+# ============================================================
+# 3. DATA PREPROCESSING
+# ============================================================
+
+required_columns = [
+    "algorithm",
+    "update",
+    "total_loss",
+    "actor_loss",
+    "critic_loss",
+    "kl_loss",
+    "entropy",
+    "episode_reward",
+    "timestep"
+]
+
+missing_columns = [
+    c for c in required_columns if c not in df.columns
+]
+
+if missing_columns:
+    raise ValueError(
+        f"Missing required columns: {missing_columns}"
+    )
+
+# Numeric conversion
+for col in required_columns:
+    if col != "algorithm":
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+
+df = df.dropna(subset=required_columns)
+
+# Sort chronologically
+df = df.sort_values(
+    ["algorithm", "update"]
+).reset_index(drop=True)
+
+# Separate algorithms
+df_kl = df[df["algorithm"] == MODEL_KL].copy()
+df_no_kl = df[df["algorithm"] == MODEL_NO_KL].copy()
+
+if df_kl.empty or df_no_kl.empty:
+    raise ValueError("One or both MAPPO algorithms are missing.")
+
+print("\nMAPPO w/KL observations:", len(df_kl))
+print("MAPPO wo/KL observations:", len(df_no_kl))
+
+print("\nMAPPO w/KL updates:",
+      df_kl["update"].min(), "-", df_kl["update"].max())
+
+print("MAPPO wo/KL updates:",
+      df_no_kl["update"].min(), "-", df_no_kl["update"].max())
+
+# ============================================================
+# 4. STATISTICAL ANALYSIS FUNCTION
+# ============================================================
+
+def calculate_statistics(data):
+
+    data = np.asarray(data, dtype=float)
+    data = data[np.isfinite(data)]
+
+    n = len(data)
+
+    mean = np.mean(data)
+    median = np.median(data)
+
+    std = np.std(data, ddof=1)
+    sem = stats.sem(data)
+
+    t_critical = stats.t.ppf(0.975, n-1)
+
+    ci_low = mean - t_critical * sem
+    ci_high = mean + t_critical * sem
+
+    return {
+        "N": n,
+        "Mean": mean,
+        "Median": median,
+        "Std": std,
+        "Variance": np.var(data, ddof=1),
+        "SEM": sem,
+        "CI95_Lower": ci_low,
+        "CI95_Upper": ci_high,
+        "Minimum": np.min(data),
+        "Maximum": np.max(data),
+        "Q25": np.percentile(data, 25),
+        "Q75": np.percentile(data, 75),
+        "IQR": stats.iqr(data)
+    }
+
+# ============================================================
+# 5. CALCULATE STATISTICS FOR ALL METRICS
+# ============================================================
+
+all_statistics = []
+
+for metric in METRICS:
+
+    s1 = calculate_statistics(df_kl[metric])
+    s2 = calculate_statistics(df_no_kl[metric])
+
+    all_statistics.append({
+        "Metric": metric,
+        **{f"KL_{k}": v for k, v in s1.items()},
+        **{f"NoKL_{k}": v for k, v in s2.items()}
+    })
+
+statistics_df = pd.DataFrame(all_statistics)
+
+print("\n" + "="*90)
+print("DESCRIPTIVE STATISTICS")
+print("="*90)
+
+for metric in METRICS:
+
+    s1 = calculate_statistics(df_kl[metric])
+    s2 = calculate_statistics(df_no_kl[metric])
+
+    print(f"\nMETRIC: {metric.upper()}")
+
+    print(
+        f"MAPPO w/KL  : Mean={s1['Mean']:.8g}, "
+        f"SD={s1['Std']:.8g}, "
+        f"95% CI=[{s1['CI95_Lower']:.8g}, "
+        f"{s1['CI95_Upper']:.8g}]"
+    )
+
+    print(
+        f"MAPPO wo/KL : Mean={s2['Mean']:.8g}, "
+        f"SD={s2['Std']:.8g}, "
+        f"95% CI=[{s2['CI95_Lower']:.8g}, "
+        f"{s2['CI95_Upper']:.8g}]"
+    )
+
+# ============================================================
+# 6. PAIRED COMPARISON BY UPDATE
+# ============================================================
+
+# Align the two algorithms by update number.
+# This is appropriate only if corresponding updates represent
+# comparable experimental conditions.
+
+paired = pd.merge(
+    df_kl[["update"] + METRICS],
+    df_no_kl[["update"] + METRICS],
+    on="update",
+    suffixes=("_KL", "_NoKL"),
+    how="inner"
+).sort_values("update")
+
+print("\n" + "="*75)
+print("PAIRED UPDATE INFORMATION")
+print("="*75)
+
+print("Matched updates:", len(paired))
+
+# ============================================================
+# 7. PAIRED STATISTICAL TESTS AND EFFECT SIZES
+# ============================================================
+
+test_results = []
+
+for metric in METRICS:
+
+    a = paired[f"{metric}_KL"].to_numpy()
+    b = paired[f"{metric}_NoKL"].to_numpy()
+
+    difference = b - a
+
+    n = len(difference)
+
+    if n < 2:
+        continue
+
+    mean_diff = np.mean(difference)
+    std_diff = np.std(difference, ddof=1)
+
+    sem_diff = stats.sem(difference)
+
+    critical = stats.t.ppf(0.975, n-1)
+
+    ci_low = mean_diff - critical * sem_diff
+    ci_high = mean_diff + critical * sem_diff
+
+    # Paired t-test
+    t_stat, p_value = stats.ttest_rel(b, a)
+
+    # Wilcoxon signed-rank test
+    if np.any(difference != 0):
+        try:
+            w_stat, w_p = stats.wilcoxon(
+                difference,
+                alternative="two-sided"
+            )
+        except ValueError:
+            w_stat, w_p = np.nan, np.nan
+    else:
+        w_stat, w_p = 0, 1.0
+
+    # Paired Cohen's dz
+    cohens_dz = (
+        mean_diff / std_diff
+        if std_diff > 0 else np.nan
+    )
+
+    # Relative reduction in loss or increase in reward
+    baseline = np.mean(b)
+
+    if abs(baseline) > 1e-12:
+        improvement = mean_diff / abs(baseline) * 100
+    else:
+        improvement = np.nan
+
+    test_results.append({
+        "Metric": metric,
+        "Mean_Difference_NoKL_minus_KL": mean_diff,
+        "Difference_SD": std_diff,
+        "Difference_CI95_Lower": ci_low,
+        "Difference_CI95_Upper": ci_high,
+        "Paired_t_statistic": t_stat,
+        "Paired_t_p_value": p_value,
+        "Wilcoxon_statistic": w_stat,
+        "Wilcoxon_p_value": w_p,
+        "Cohens_dz": cohens_dz,
+        "Relative_Improvement_Percentage": improvement
+    })
+
+test_df = pd.DataFrame(test_results)
+
+print("\n" + "="*90)
+print("PAIRED STATISTICAL TEST RESULTS")
+print("="*90)
+
+print(test_df.to_string(index=False))
+
+# ============================================================
+# 8. TRAINING STABILITY
+# ============================================================
+
+def calculate_stability(data):
+
+    data = np.asarray(data, dtype=float)
+
+    std = np.std(data, ddof=1)
+    mean = np.mean(data)
+
+    cv = (
+        std / abs(mean) * 100
+        if abs(mean) > 1e-12 else np.nan
+    )
+
+    changes = np.diff(data)
+
+    mean_absolute_change = np.mean(np.abs(changes))
+
+    oscillation = (
+        np.std(changes, ddof=1)
+        if len(changes) > 1 else 0
+    )
+
+    trend = stats.linregress(
+        np.arange(len(data)), data
+    ).slope
+
+    return {
+        "Standard_Deviation": std,
+        "Coefficient_of_Variation_Percent": cv,
+        "Mean_Absolute_Change": mean_absolute_change,
+        "Loss_Oscillation": oscillation,
+        "Trend_Slope": trend
+    }
+
+
+stability_results = []
+
+for metric in METRICS:
+
+    s1 = calculate_stability(df_kl[metric])
+    s2 = calculate_stability(df_no_kl[metric])
+
+    stability_results.append({
+        "Metric": metric,
+        **{f"KL_{k}": v for k, v in s1.items()},
+        **{f"NoKL_{k}": v for k, v in s2.items()}
+    })
+
+stability_df = pd.DataFrame(stability_results)
+
+print("\n" + "="*85)
+print("TRAINING STABILITY RESULTS")
+print("="*85)
+
+print(stability_df.to_string(index=False))
+
+# ============================================================
+# 9. MOVING AVERAGE
+# ============================================================
+
+def moving_average(data, window=25):
+
+    return pd.Series(data).rolling(
+        window=window,
+        min_periods=1
+    ).mean().to_numpy()
+
+
+# ============================================================
+# 10. PLOT ALL TRAINING METRICS
+# ============================================================
+
+metric_labels = {
+    "total_loss": "Total Loss",
+    "actor_loss": "Actor Loss",
+    "critic_loss": "Critic Loss",
+    "kl_loss": "KL Divergence Loss",
+    "entropy": "Policy Entropy",
+    "episode_reward": "Episode Reward"
+}
+
+for metric in METRICS:
+
+    fig, ax = plt.subplots(figsize=(12, 7))
+
+    x1 = df_kl["update"].to_numpy()
+    x2 = df_no_kl["update"].to_numpy()
+
+    y1 = df_kl[metric].to_numpy()
+    y2 = df_no_kl[metric].to_numpy()
+
+    smooth1 = moving_average(y1, WINDOW)
+    smooth2 = moving_average(y2, WINDOW)
+
+    # Raw observations
+    ax.plot(
+        x1, y1,
+        color="royalblue",
+        alpha=0.16,
+        linewidth=0.8
+    )
+
+    ax.plot(
+        x2, y2,
+        color="darkorange",
+        alpha=0.16,
+        linewidth=0.8
+    )
+
+    # Smoothed observations
+    ax.plot(
+        x1, smooth1,
+        color="blue",
+        linewidth=2.5,
+        label="MAPPO w/KL"
+    )
+
+    ax.plot(
+        x2, smooth2,
+        color="red",
+        linestyle="--",
+        linewidth=2.5,
+        label="MAPPO wo/KL"
+    )
+
+    ax.set_xlabel("Training Update")
+    ax.set_ylabel(metric_labels[metric])
+
+    ax.legend(loc="best", frameon=True)
+
+    ax.grid(
+        True,
+        linestyle="--",
+        alpha=0.4
+    )
+
+    plt.tight_layout()
+
+    plt.savefig(
+        OUTPUT_DIR / f"{metric}_comparison.png",
+        dpi=600,
+        bbox_inches="tight"
+    )
+
+    plt.savefig(
+        OUTPUT_DIR / f"{metric}_comparison.eps",
+        format="eps",
+        bbox_inches="tight"
+    )
+
+    plt.show()
+
+# ============================================================
+# 11. PLOT TRAINING LOSS WITH 95% BOOTSTRAP CI
+# ============================================================
+
+def moving_bootstrap_ci(data, window=25, n_boot=1000):
+
+    data = np.asarray(data, dtype=float)
+
+    lower = []
+    upper = []
+
+    rng = np.random.default_rng(42)
+
+    for i in range(len(data)):
+
+        start = max(0, i-window+1)
+
+        segment = data[start:i+1]
+
+        if len(segment) < 2:
+            lower.append(segment[0])
+            upper.append(segment[0])
+            continue
+
+        samples = rng.choice(
+            segment,
+            size=(n_boot, len(segment)),
+            replace=True
+        )
+
+        means = np.mean(samples, axis=1)
+
+        lower.append(np.percentile(means, 2.5))
+        upper.append(np.percentile(means, 97.5))
+
+    return np.array(lower), np.array(upper)
+
+
+fig, ax = plt.subplots(figsize=(12, 7))
+
+for data, label, color, linestyle in [
+    (df_kl, "MAPPO w/KL", "blue", "-"),
+    (df_no_kl, "MAPPO wo/KL", "red", "--")
+]:
+
+    x = data["update"].to_numpy()
+    y = data["total_loss"].to_numpy()
+
+    smooth = moving_average(y, WINDOW)
+
+    lower, upper = moving_bootstrap_ci(
+        y, WINDOW
+    )
+
+    ax.plot(
+        x, smooth,
+        color=color,
+        linewidth=2.5,
+        linestyle=linestyle,
+        label=label
+    )
+
+    ax.fill_between(
+        x, lower, upper,
+        color=color,
+        alpha=0.15
+    )
+
+ax.set_xlabel("Training Update")
+ax.set_ylabel("Total Training Loss")
+
+ax.legend()
+ax.grid(True, linestyle="--", alpha=0.4)
+
+plt.tight_layout()
+
+plt.savefig(
+    OUTPUT_DIR / "Total_Loss_95CI.png",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+plt.show()
+
+# ============================================================
+# 12. ACTOR AND CRITIC LOSS COMPARISON
+# ============================================================
+
+fig, axes = plt.subplots(1, 2, figsize=(15, 6))
+
+for ax, metric, ylabel in zip(
+    axes,
+    ["actor_loss", "critic_loss"],
+    ["Actor Loss", "Critic Loss"]
+):
+
+    ax.plot(
+        df_kl["update"],
+        moving_average(df_kl[metric], WINDOW),
+        color="blue",
+        linewidth=2.5,
+        label="MAPPO w/KL"
+    )
+
+    ax.plot(
+        df_no_kl["update"],
+        moving_average(df_no_kl[metric], WINDOW),
+        color="red",
+        linestyle="--",
+        linewidth=2.5,
+        label="MAPPO wo/KL"
+    )
+
+    ax.set_xlabel("Training Update")
+    ax.set_ylabel(ylabel)
+    ax.grid(True, linestyle="--", alpha=0.4)
+    ax.legend()
+
+plt.tight_layout()
+
+plt.savefig(
+    OUTPUT_DIR / "Actor_Critic_Loss_Comparison.png",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+plt.show()
+
+# ============================================================
+# 13. EPISODE REWARD COMPARISON
+# ============================================================
+
+fig, ax = plt.subplots(figsize=(12, 7))
+
+ax.plot(
+    df_kl["update"],
+    moving_average(df_kl["episode_reward"], WINDOW),
+    color="blue",
+    linewidth=2.5,
+    label="MAPPO w/KL"
+)
+
+ax.plot(
+    df_no_kl["update"],
+    moving_average(df_no_kl["episode_reward"], WINDOW),
+    color="red",
+    linestyle="--",
+    linewidth=2.5,
+    label="MAPPO wo/KL"
+)
+
+ax.set_xlabel("Training Update")
+ax.set_ylabel("Episode Reward")
+
+ax.grid(True, linestyle="--", alpha=0.4)
+ax.legend()
+
+plt.tight_layout()
+
+plt.savefig(
+    OUTPUT_DIR / "Episode_Reward_Comparison.png",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+plt.show()
+
+# ============================================================
+# 14. KL DIVERGENCE ANALYSIS
+# ============================================================
+
+fig, ax = plt.subplots(figsize=(12, 7))
+
+ax.plot(
+    df_kl["update"],
+    df_kl["kl_loss"],
+    color="blue",
+    linewidth=2,
+    label="MAPPO w/KL"
+)
+
+ax.plot(
+    df_no_kl["update"],
+    df_no_kl["kl_loss"],
+    color="red",
+    linestyle="--",
+    linewidth=2,
+    label="MAPPO wo/KL"
+)
+
+ax.set_xlabel("Training Update")
+ax.set_ylabel("KL Loss")
+
+ax.legend()
+ax.grid(True, linestyle="--", alpha=0.4)
+
+plt.tight_layout()
+
+plt.savefig(
+    OUTPUT_DIR / "KL_Divergence_Comparison.png",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+plt.show()
+
+# ============================================================
+# 15. FINAL PERFORMANCE SUMMARY
+# ============================================================
+
+print("\n" + "="*90)
+print("FINAL COMPARATIVE PERFORMANCE")
+print("="*90)
+
+for metric in [
+    "total_loss",
+    "actor_loss",
+    "critic_loss",
+    "episode_reward"
+]:
+
+    a = df_kl[metric].mean()
+    b = df_no_kl[metric].mean()
+
+    if abs(b) > 1e-12:
+
+        if metric == "episode_reward":
+
+            improvement = (a-b)/abs(b)*100
+
+        else:
+
+            improvement = (b-a)/abs(b)*100
+
+    else:
+        improvement = np.nan
+
+    print(f"\n{metric.upper()}")
+
+    print(f"MAPPO w/KL : {a:.8g}")
+    print(f"MAPPO wo/KL: {b:.8g}")
+
+    print(f"Relative improvement: {improvement:.4f}%")
+
+# ============================================================
+# 16. EXPORT ALL STATISTICS
+# ============================================================
+
+statistics_df.to_csv(
+    OUTPUT_DIR / "Descriptive_Statistics.csv",
+    index=False
+)
+
+test_df.to_csv(
+    OUTPUT_DIR / "Statistical_Significance_Tests.csv",
+    index=False
+)
+
+stability_df.to_csv(
+    OUTPUT_DIR / "Training_Stability_Statistics.csv",
+    index=False
+)
+
+paired.to_csv(
+    OUTPUT_DIR / "Matched_Update_Observations.csv",
+    index=False
+)
+
+# ============================================================
+# 17. SAVE FINAL DATA
+# ============================================================
+
+print("\n" + "="*90)
+print("ANALYSIS COMPLETED SUCCESSFULLY")
+print("="*90)
+
+print("\nResults directory:")
+print(OUTPUT_DIR)
+
+print("\nGenerated files:")
+
+for file in sorted(OUTPUT_DIR.iterdir()):
+    print(file.name)
