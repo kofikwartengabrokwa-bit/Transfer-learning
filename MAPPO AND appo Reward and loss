@@ -1,0 +1,754 @@
+
+# ================================================================
+# MAPPO vs AAPPO: COMBINED REWARD AND LOSS ANALYSIS
+#
+# FIRST EPS FIGURE:
+#   Reward comparison:
+#   MAPPO and AAPPO at LR = 0.0003 and LR = 0.001
+#
+# SECOND EPS FIGURE:
+#   ONLY LR = 0.0003
+#   Left Y-axis  = MAPPO and AAPPO loss
+#   Right Y-axis = MAPPO and AAPPO reward
+#
+# FIRST 1,000 EPISODES
+#
+# EXACTLY TWO EPS FILES ARE GENERATED.
+# ================================================================
+
+
+# ================================================================
+# 1. IMPORT LIBRARIES
+# ================================================================
+import re
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+from pathlib import Path
+from google.colab import drive
+
+
+# ================================================================
+# 2. MOUNT GOOGLE DRIVE
+# ================================================================
+drive.mount('/content/drive')
+
+
+# ================================================================
+# 3. FILE PATHS AND CONFIGURATION
+# ================================================================
+LOG_DIR = Path("/content/drive/MyDrive/Utility")
+
+FILE = LOG_DIR / "MAPPO vs AAPPO statistics v2.txt"
+
+OUTPUT_DIR = LOG_DIR / "MAPPO_AAPPO_Final_EPS_First1000"
+
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+# Learning rates for the first figure
+SELECTED_LRS = [0.0003, 0.001]
+
+# Learning rate for the second figure
+#DUAL_AXIS_LR = 0.0003
+DUAL_AXIS_LR = 0.001
+
+# Analyze the first 1,000 episodes
+MAX_EPISODES = 1000
+
+
+# ================================================================
+# 4. CHECK INPUT FILE
+# ================================================================
+if not FILE.exists():
+    raise FileNotFoundError(
+        f"Cannot find the input log file:\n{FILE}"
+    )
+
+print("=" * 75)
+print("MAPPO vs AAPPO: FINAL REWARD AND LOSS ANALYSIS")
+print("=" * 75)
+
+print(f"Input file: {FILE}")
+print(f"Output directory: {OUTPUT_DIR}")
+print(f"Learning rates: {SELECTED_LRS}")
+print(f"Dual-axis learning rate: {DUAL_AXIS_LR}")
+print(f"Episodes: 1 to {MAX_EPISODES}")
+
+
+# ================================================================
+# 5. READ LOG FILE
+# ================================================================
+with open(FILE, "r", encoding="utf-8", errors="ignore") as f:
+    log_text = f.read()
+
+
+# ================================================================
+# 6. REGULAR EXPRESSION FOR REWARD AND LOSS
+# ================================================================
+# Expected format:
+#
+# LR=3e-04 | Ep=01 |
+# MAPPO Reward=-18.667, Loss=31808301056.0000 |
+# AAPPO Reward=-18.667, Loss=31808301056.0000
+#
+# Supports decimal and scientific notation.
+
+number = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+
+pattern = re.compile(
+    rf"LR\s*=\s*({number})\s*\|?\s*"
+    rf"Ep\s*=\s*(\d+).*?"
+    rf"MAPPO\s+Reward\s*=\s*({number})\s*,\s*"
+    rf"Loss\s*=\s*({number}).*?"
+    rf"AAPPO\s+Reward\s*=\s*({number})\s*,\s*"
+    rf"Loss\s*=\s*({number})",
+    re.IGNORECASE
+)
+
+
+# ================================================================
+# 7. EXTRACT THE FIRST 1,000 EPISODES
+# ================================================================
+records = []
+
+for match in pattern.finditer(log_text):
+
+    lr = float(match.group(1))
+    episode = int(match.group(2))
+
+    mappo_reward = float(match.group(3))
+    mappo_loss = float(match.group(4))
+
+    aappo_reward = float(match.group(5))
+    aappo_loss = float(match.group(6))
+
+    valid_lr = any(
+        np.isclose(
+            lr,
+            selected_lr,
+            rtol=1e-6,
+            atol=1e-10
+        )
+        for selected_lr in SELECTED_LRS
+    )
+
+    if valid_lr and 1 <= episode <= MAX_EPISODES:
+
+        records.append({
+            "Learning_Rate": lr,
+            "Episode": episode,
+            "MAPPO_Reward": mappo_reward,
+            "AAPPO_Reward": aappo_reward,
+            "MAPPO_Loss": mappo_loss,
+            "AAPPO_Loss": aappo_loss
+        })
+
+
+# ================================================================
+# 8. CREATE AND CLEAN DATAFRAME
+# ================================================================
+data = pd.DataFrame(records)
+
+if data.empty:
+    raise ValueError(
+        "No matching records were extracted. "
+        "Please verify the log format."
+    )
+
+data = (
+    data.sort_values(["Learning_Rate", "Episode"])
+        .drop_duplicates(
+            subset=["Learning_Rate", "Episode"],
+            keep="last"
+        )
+        .reset_index(drop=True)
+)
+
+
+# ================================================================
+# 9. VALIDATE DATA EXTRACTION
+# ================================================================
+print("\n" + "=" * 75)
+print("DATA EXTRACTION VALIDATION")
+print("=" * 75)
+
+for lr in SELECTED_LRS:
+
+    subset = data[
+        np.isclose(
+            data["Learning_Rate"],
+            lr,
+            rtol=1e-6,
+            atol=1e-10
+        )
+    ]
+
+    print(f"\nLearning rate: {lr}")
+
+    if subset.empty:
+        print("WARNING: No records found.")
+        continue
+
+    episodes = sorted(subset["Episode"].unique())
+
+    print(f"Number of extracted episodes: {len(episodes)}")
+    print(f"First episode: {episodes[0]}")
+    print(f"Last episode: {episodes[-1]}")
+
+    missing = sorted(
+        set(range(1, MAX_EPISODES + 1)) - set(episodes)
+    )
+
+    if missing:
+        print(f"Missing episodes: {len(missing)}")
+        print(f"First missing episodes: {missing[:15]}")
+    else:
+        print("All 1,000 episodes are available.")
+
+
+# ================================================================
+# 10. PRINT SUMMARY STATISTICS
+# ================================================================
+print("\n" + "=" * 75)
+print("REWARD AND LOSS STATISTICS")
+print("=" * 75)
+
+for lr in SELECTED_LRS:
+
+    subset = data[
+        np.isclose(
+            data["Learning_Rate"],
+            lr,
+            rtol=1e-6,
+            atol=1e-10
+        )
+    ]
+
+    if subset.empty:
+        continue
+
+    print(f"\nLEARNING RATE = {lr}")
+    print("-" * 60)
+
+    for metric in [
+        "MAPPO_Reward",
+        "AAPPO_Reward",
+        "MAPPO_Loss",
+        "AAPPO_Loss"
+    ]:
+
+        values = subset[metric].dropna()
+
+        print(f"\n{metric}")
+        print(f"Mean:   {values.mean():.6f}")
+        print(f"Std:    {values.std():.6f}")
+        print(f"Min:    {values.min():.6f}")
+        print(f"Max:    {values.max():.6f}")
+        print(f"Final:  {values.iloc[-1]:.6f}")
+
+
+# ================================================================
+# 11. PUBLICATION-QUALITY PLOT SETTINGS
+# ================================================================
+plt.rcParams.update({
+
+    "font.family": "Times New Roman",
+
+    "font.size": 19,
+
+    "axes.labelsize": 22,
+
+    "axes.labelweight": "bold",
+
+    "xtick.labelsize": 17,
+
+    "ytick.labelsize": 17,
+
+    "legend.fontsize": 16,
+
+    "axes.linewidth": 1.5,
+
+    "mathtext.fontset": "stix",
+
+    "savefig.dpi": 600,
+
+    "figure.dpi": 150
+})
+
+
+# ================================================================
+# 12. COMMON VISUAL CONFIGURATION
+# ================================================================
+# Learning-rate colors:
+# LR = 0.0003: Blue
+# LR = 0.001 : Red
+#
+# Model line styles:
+# MAPPO: Solid
+# AAPPO: Dashed
+
+LR_COLORS = {
+    0.0003: "blue",
+    0.001: "red"
+}
+
+MODEL_STYLES = {
+    "MAPPO": "-",
+    "AAPPO": "--"
+}
+
+LINE_WIDTH = 2.5
+
+
+
+# ================================================================
+# 13. FIGURE 1: COMBINED REWARD COMPARISON
+# ================================================================
+# Four curves on one graph:
+# MAPPO (LR=0.0003)
+# AAPPO (LR=0.0003)
+# MAPPO (LR=0.001)
+# AAPPO (LR=0.001)
+#
+# ALL TEXT AND AXIS ELEMENTS ARE BLACK.
+# X-AXIS STARTS AT ZERO WITH A SMALL LEFT MARGIN.
+
+
+fig, ax = plt.subplots(figsize=(12, 8))
+
+for lr in SELECTED_LRS:
+
+    subset = data[
+        np.isclose(
+            data["Learning_Rate"],
+            lr,
+            rtol=1e-6,
+            atol=1e-10
+        )
+    ].sort_values("Episode")
+
+    if subset.empty:
+        continue
+
+    for model in ["MAPPO", "AAPPO"]:
+
+        ax.plot(
+            subset["Episode"],
+            subset[f"{model}_Reward"],
+            color=LR_COLORS[lr],
+            linestyle=MODEL_STYLES[model],
+            linewidth=LINE_WIDTH,
+            alpha=0.95,
+            label=f"{model} (LR = {lr:g})"
+        )
+
+
+# ------------------------------------------------
+# AXIS LABELS: BLACK
+# ------------------------------------------------
+ax.set_xlabel(
+    "Training Episodes",
+    color="black",
+    fontweight="bold",
+    labelpad=10
+)
+
+ax.set_ylabel(
+    "Episode Reward",
+    color="black",
+    fontweight="bold",
+    labelpad=10
+)
+
+
+# ------------------------------------------------
+# X-AXIS: ZERO WITH SMALL LEFT-SIDE SPACE
+# ------------------------------------------------
+ax.set_xlim(-15, MAX_EPISODES)
+
+ax.set_xticks(
+    np.arange(0, MAX_EPISODES + 1, 100)
+)
+
+
+# ------------------------------------------------
+# NO GRID LINES
+# ------------------------------------------------
+ax.grid(False)
+
+
+# ------------------------------------------------
+# ALL SPINES: BLACK
+# ------------------------------------------------
+for spine in ax.spines.values():
+    spine.set_color("black")
+    spine.set_linewidth(1.5)
+
+
+# ------------------------------------------------
+# ALL TICK LABELS AND TICK MARKS: BLACK
+# ------------------------------------------------
+ax.tick_params(
+    axis="both",
+    which="major",
+    direction="in",
+    length=7,
+    width=1.4,
+    pad=7,
+    colors="black",
+    labelcolor="black"
+)
+
+# Explicitly ensure all tick labels are black
+for tick_label in ax.get_xticklabels() + ax.get_yticklabels():
+    tick_label.set_color("black")
+
+
+# ------------------------------------------------
+# LEGEND: BLACK TEXT AND BLACK BORDER
+# ------------------------------------------------
+legend = ax.legend(
+    loc="best",
+    ncol=2,
+    frameon=True,
+    fancybox=False,
+    edgecolor="black",
+    framealpha=1.0,
+    borderpad=0.8,
+    handlelength=2.8,
+    columnspacing=1.5
+)
+
+for text_item in legend.get_texts():
+    text_item.set_color("black")
+
+legend.get_frame().set_facecolor("white")
+legend.get_frame().set_edgecolor("black")
+legend.get_frame().set_linewidth(1.0)
+
+
+# ------------------------------------------------
+# FINAL LAYOUT
+# ------------------------------------------------
+fig.tight_layout()
+
+
+# ------------------------------------------------
+# SAVE FIRST EPS FIGURE
+# ------------------------------------------------
+reward_eps = (
+    OUTPUT_DIR /
+    "MAPPO_AAPPO_Reward_Comparison_First1000.eps"
+)
+
+fig.savefig(
+    reward_eps,
+    format="eps",
+    dpi=600,
+    bbox_inches="tight",
+    facecolor="white"
+)
+
+plt.show()
+plt.close(fig)
+
+
+# ================================================================
+# 14. FIGURE 2: DUAL-Y-AXIS REWARD AND LOSS COMPARISON
+# ================================================================
+# ONLY LR = 0.0003
+#
+# LEFT Y-AXIS:
+#   MAPPO Loss
+#   AAPPO Loss
+#
+# RIGHT Y-AXIS:
+#   MAPPO Reward
+#   AAPPO Reward
+#
+# LOSS:
+#   MAPPO = Blue solid
+#   AAPPO = Blue dashed
+#
+# REWARD:
+#   MAPPO = Red solid
+#   AAPPO = Red dashed
+#
+# ALL TEXT, TICK LABELS, AND AXIS ELEMENTS ARE BLACK.
+
+
+# ------------------------------------------------
+# EXTRACT ONLY LR = 0.0003
+# ------------------------------------------------
+dual_data = data[
+    np.isclose(
+        data["Learning_Rate"],
+        DUAL_AXIS_LR,
+        rtol=1e-6,
+        atol=1e-10
+    )
+].sort_values("Episode")
+
+
+if dual_data.empty:
+    raise ValueError(
+        f"No data available for LR = {DUAL_AXIS_LR}. "
+        "Cannot generate the dual-axis figure."
+    )
+
+
+# ------------------------------------------------
+# CREATE PRIMARY AND SECONDARY AXES
+# ------------------------------------------------
+fig, ax1 = plt.subplots(figsize=(13, 8))
+
+ax2 = ax1.twinx()
+
+
+# ------------------------------------------------
+# LEFT Y-AXIS: LOSS
+# ------------------------------------------------
+ax1.plot(
+    dual_data["Episode"],
+    dual_data["MAPPO_Loss"],
+    color="blue",
+    linestyle="-",
+    linewidth=LINE_WIDTH,
+    label="MAPPO Loss",
+    alpha=0.95
+)
+
+ax1.plot(
+    dual_data["Episode"],
+    dual_data["AAPPO_Loss"],
+    color="green",
+    linestyle="--",
+    linewidth=LINE_WIDTH,
+    label="AAPPO Loss",
+    alpha=0.95
+)
+
+
+# ------------------------------------------------
+# RIGHT Y-AXIS: REWARD
+# ------------------------------------------------
+ax2.plot(
+    dual_data["Episode"],
+    dual_data["MAPPO_Reward"],
+    color="red",
+    linestyle="-",
+    linewidth=LINE_WIDTH,
+    label="MAPPO Reward",
+    alpha=0.95
+)
+
+ax2.plot(
+    dual_data["Episode"],
+    dual_data["AAPPO_Reward"],
+    color="pink",
+    linestyle="--",
+    linewidth=LINE_WIDTH,
+    label="AAPPO Reward",
+    alpha=0.95
+)
+
+
+# ------------------------------------------------
+# X-AXIS: ZERO WITH SMALL LEFT-SIDE SPACE
+# ------------------------------------------------
+ax1.set_xlabel(
+    "Training Episodes",
+    color="black",
+    fontweight="bold",
+    labelpad=10
+)
+
+ax1.set_xlim(-15, MAX_EPISODES)
+
+ax1.set_xticks(
+    np.arange(0, MAX_EPISODES + 1, 100)
+)
+
+
+# ------------------------------------------------
+# LEFT Y-AXIS LABEL: LOSS
+# ------------------------------------------------
+ax1.set_ylabel(
+    "Episode Loss",
+    color="black",
+    fontweight="bold",
+    labelpad=12
+)
+
+
+# ------------------------------------------------
+# RIGHT Y-AXIS LABEL: REWARD
+# ------------------------------------------------
+ax2.set_ylabel(
+    "Episode Reward",
+    color="black",
+    fontweight="bold",
+    labelpad=12
+)
+
+
+# ------------------------------------------------
+# LEARNING RATE ANNOTATION: BLACK TEXT
+# ------------------------------------------------
+ax1.text(
+    0.98,
+    0.96,
+    f"Learning rate = {DUAL_AXIS_LR:g}",
+    transform=ax1.transAxes,
+    ha="right",
+    va="top",
+    fontsize=17,
+    fontweight="bold",
+    color="black",
+    bbox=dict(
+        facecolor="white",
+        edgecolor="black",
+        linewidth=0.8,
+        alpha=0.95
+    )
+)
+
+
+# ------------------------------------------------
+# NO GRID LINES
+# ------------------------------------------------
+ax1.grid(False)
+ax2.grid(False)
+
+
+# ------------------------------------------------
+# ALL AXIS SPINES: BLACK
+# ------------------------------------------------
+for spine in ax1.spines.values():
+    spine.set_color("black")
+    spine.set_linewidth(1.5)
+
+for spine in ax2.spines.values():
+    spine.set_color("black")
+    spine.set_linewidth(1.5)
+
+
+# ------------------------------------------------
+# ALL TICK MARKS AND TICK LABELS: BLACK
+# ------------------------------------------------
+ax1.tick_params(
+    axis="both",
+    which="major",
+    direction="in",
+    length=7,
+    width=1.4,
+    pad=7,
+    colors="black",
+    labelcolor="black"
+)
+
+ax2.tick_params(
+    axis="y",
+    which="major",
+    direction="in",
+    length=7,
+    width=1.4,
+    pad=7,
+    colors="black",
+    labelcolor="black"
+)
+
+
+# Explicitly set all tick-label text to black
+for tick_label in (
+    ax1.get_xticklabels()
+    + ax1.get_yticklabels()
+    + ax2.get_yticklabels()
+):
+    tick_label.set_color("black")
+
+
+# ------------------------------------------------
+# COMBINED LEGEND
+# ------------------------------------------------
+handles1, labels1 = ax1.get_legend_handles_labels()
+handles2, labels2 = ax2.get_legend_handles_labels()
+
+legend = ax1.legend(
+    handles1 + handles2,
+    labels1 + labels2,
+    loc="best",
+    ncol=2,
+    frameon=True,
+    fancybox=False,
+    edgecolor="black",
+    framealpha=1.0,
+    borderpad=0.8,
+    handlelength=2.8,
+    columnspacing=1.5
+)
+
+for text_item in legend.get_texts():
+    text_item.set_color("black")
+
+legend.get_frame().set_facecolor("white")
+legend.get_frame().set_edgecolor("black")
+legend.get_frame().set_linewidth(1.0)
+
+
+# ------------------------------------------------
+# FINAL LAYOUT
+# ------------------------------------------------
+fig.tight_layout()
+
+
+# ------------------------------------------------
+# SAVE SECOND EPS FIGURE
+# ------------------------------------------------
+dual_eps = (
+    OUTPUT_DIR /
+    "MAPPO_AAPPO_Reward_Loss_DualAxis_LR_0003_First1000.eps"
+)
+
+fig.savefig(
+    dual_eps,
+    format="eps",
+    dpi=600,
+    bbox_inches="tight",
+    facecolor="white"
+)
+
+plt.show()
+plt.close(fig)
+
+
+# ================================================================
+# 15. FINAL OUTPUT
+# ================================================================
+print("\n" + "=" * 75)
+print("ANALYSIS COMPLETED SUCCESSFULLY")
+print("=" * 75)
+
+print("\nTWO EPS FIGURES GENERATED:")
+
+print("\n1. Combined reward comparison:")
+print(reward_eps)
+
+print("\n2. Combined reward and loss comparison:")
+print(dual_eps)
+
+print("\nSecond figure uses only:")
+print(f"Learning rate = {DUAL_AXIS_LR}")
+
+print("\nLeft Y-axis: MAPPO and AAPPO loss")
+print("Right Y-axis: MAPPO and AAPPO reward")
+
+print("\nAll figure text and axis elements are black.")
+print("X-axis starts at zero with a small left-side margin.")
+
+print("\nOutput directory:")
+print(OUTPUT_DIR)
+
+print("\nNo additional graph files were generated.")
+
