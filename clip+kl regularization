@@ -1,0 +1,281 @@
+
+# ============================================================
+# UTILITY COMPARISON AND PAIRED STATISTICAL ANALYSIS
+#
+# Models: AAPPO, TLDDQN, Meta, MADDPG
+# Primary statistical comparison: AAPPO vs TLDDQN
+#
+# Dataset format:
+# Model, User, Utility, R_eMBB, R_URLLC,
+# L_eMBB, L_URLLC, Energy
+#
+# Outputs:
+# 1. Utility comparison PNG and EPS
+# 2. Overall utility summary
+# 3. Paired statistical analysis
+# 4. User-level paired differences
+# 5. Data coverage report
+# 6. Statistical comparison report
+# ============================================================
+
+from google.colab import drive
+drive.mount('/content/drive')
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+from pathlib import Path
+from scipy import stats
+
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from pathlib import Path
+
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from pathlib import Path
+
+# ============================================================
+# 1. CONFIGURATION
+# ============================================================
+LOG_DIR = Path("/content/drive/MyDrive/KL")
+
+MAX_UPDATE = 1000
+#PPO_KL_clip_0.2_kl_0.05
+#PPO_KL_clip_0.1_kl_0.2
+#PPO_KL_clip_0.1_kl_0.05
+#PPO_KL_clip_0.2_kl_0.1
+#PPO_KL_clip_0.2_kl_0.01
+#PPO_KL_clip_0.2_kl_0.2
+#PPO_KL_clip_0.2_kl_0.05
+FILES = {
+    r"$\epsilon=0.2,\ \lambda_{KL}=0.05$":
+        LOG_DIR / "PPO_KL_clip_0.2_kl_0.05.csv",
+
+    r"$\epsilon=0.1,\ \lambda_{KL}=0.01$":
+        LOG_DIR / "PPO_KL_clip_0.1_kl_0.05.csv",
+
+    r"$\epsilon=0.1,\ \lambda_{KL}=0.2$":
+        LOG_DIR / "PPO_KL_clip_0.1_kl_0.2.csv"
+}
+
+METRIC = "critic_loss"
+
+# ============================================================
+# 2. LOAD AND VALIDATE DATA
+# ============================================================
+data = {}
+
+for label, filepath in FILES.items():
+
+    if not filepath.exists():
+        raise FileNotFoundError(
+            f"CSV file not found: {filepath}"
+        )
+
+    df = pd.read_csv(filepath)
+
+    required_columns = ["update", METRIC]
+
+    missing = [
+        col for col in required_columns
+        if col not in df.columns
+    ]
+
+    if missing:
+        raise ValueError(
+            f"{filepath.name} is missing columns: {missing}"
+        )
+
+    df["update"] = pd.to_numeric(
+        df["update"], errors="coerce"
+    )
+
+    df[METRIC] = pd.to_numeric(
+        df[METRIC], errors="coerce"
+    )
+
+    # Remove invalid observations
+    df = df.dropna(subset=["update", METRIC])
+
+    # Restrict observations to 1000 training updates
+    df = df[
+        (df["update"] >= 1) &
+        (df["update"] <= MAX_UPDATE)
+    ].copy()
+
+    # Logarithmic scale requires positive values
+    df = df[df[METRIC] > 0].copy()
+
+    df = df.sort_values("update")
+
+    if df.empty:
+        raise ValueError(
+            f"No valid positive critic-loss values in {filepath.name}"
+        )
+
+    data[label] = df
+
+    print(f"\n{filepath.name}")
+    print(f"Number of observations: {len(df)}")
+    print(
+        f"Update range: "
+        f"{df['update'].min()} - {df['update'].max()}"
+    )
+    print(
+        f"Critic loss range: "
+        f"{df[METRIC].min():.4e} - "
+        f"{df[METRIC].max():.4e}"
+    )
+
+# ============================================================
+# 3. PUBLICATION-QUALITY PLOT SETTINGS
+# ============================================================
+plt.rcParams.update({
+    "font.family": "Times New Roman",
+    "font.size": 19,
+    "axes.labelsize": 21,
+    "xtick.labelsize": 20,
+    "ytick.labelsize": 20,
+    "legend.fontsize": 22,
+    "axes.linewidth": 1.5,
+    "lines.linewidth": 2.5,
+    "figure.dpi": 150,
+    "savefig.dpi": 600,
+    "pdf.fonttype": 42,
+    "ps.fonttype": 42
+})
+
+# Distinct line styles and markers
+STYLES = [
+    {"linestyle": "-", "marker": "o"},
+    {"linestyle": "--", "marker": "s"},
+    {"linestyle": "-.", "marker": "^"}
+]
+
+
+# ============================================================
+# 4. PLOT CRITIC LOSS AGAINST TRAINING UPDATES
+# ============================================================
+fig, ax = plt.subplots(figsize=(11, 7))
+
+# Pure white background
+fig.patch.set_facecolor("white")
+ax.set_facecolor("white")
+
+for i, (label, df) in enumerate(data.items()):
+
+    ax.plot(
+        df["update"],
+        df[METRIC],
+        label=label,
+        linestyle=STYLES[i]["linestyle"],
+        marker=STYLES[i]["marker"],
+        markersize=5,
+        markevery=max(1, len(df) // 20),
+        linewidth=2.5
+    )
+
+# ============================================================
+# 5. AXIS CONFIGURATION
+# ============================================================
+ax.set_xlabel(
+    "Training Update",
+    fontweight="bold"
+)
+
+ax.set_ylabel(
+    "Loss",
+    fontweight="bold"
+)
+
+# Maximum training update
+ax.set_xlim(0, MAX_UPDATE)
+
+ax.set_xticks(
+    np.arange(0, MAX_UPDATE + 1, 100)
+)
+
+# Logarithmic Y-axis
+ax.set_yscale("log")
+
+# Very faint gridlines
+# ============================================================
+# REMOVE ALL GRIDLINES
+# ============================================================
+ax.grid(False, which="both")
+
+# ============================================================
+# REMOVE ALL GRIDLINES
+# ============================================================
+ax.grid(False, which="both")
+
+# ============================================================
+# 6. LEGEND
+# ============================================================
+ax.legend(
+    loc="best",
+    frameon=True,
+    fancybox=False,
+    edgecolor="black",
+    facecolor="white",
+    framealpha=1.0,
+    ncol=1
+)
+
+# ============================================================
+# 7. AXIS FORMATTING
+# ============================================================
+ax.tick_params(
+    axis="both",
+    direction="in",
+    width=0,
+    length=0
+)
+
+for spine in ax.spines.values():
+    spine.set_linewidth(1.5)
+    spine.set_color("black")
+
+plt.tight_layout()
+
+# ============================================================
+# 8. SAVE FIGURES
+# ============================================================
+png_path = LOG_DIR / "PPO_Critic_Loss_Comparison4.png"
+eps_path = LOG_DIR / "PPO_Critic_Loss_Comparison4.eps"
+
+plt.savefig(
+    png_path,
+    dpi=600,
+    bbox_inches="tight",
+    facecolor="white"
+)
+
+plt.savefig(
+    eps_path,
+    format="eps",
+    dpi=600,
+    bbox_inches="tight",
+    facecolor="white"
+)
+
+plt.show()
+plt.close()
+
+print("\n" + "=" * 60)
+print("CRITIC LOSS COMPARISON COMPLETED")
+print("=" * 60)
+print(f"Maximum training update: {MAX_UPDATE}")
+print("Number of PPO configurations:", len(FILES))
+print("Metric plotted: Critic Loss")
+print("Y-axis: Logarithmic scale")
+print("Background: White")
+print("Gridlines: Very faint")
+print(f"PNG saved: {png_path}")
+print(f"EPS saved: {eps_path}")
