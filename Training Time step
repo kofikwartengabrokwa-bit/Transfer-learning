@@ -1,0 +1,261 @@
+
+# ================================================================
+# MAPPO vs AAPPO: COMBINED REWARD AND LOSS ANALYSIS
+#
+# FIRST EPS FIGURE:
+#   Reward comparison:
+#   MAPPO and AAPPO at LR = 0.0003 and LR = 0.001
+#
+# SECOND EPS FIGURE:
+#   ONLY LR = 0.0003
+#   Left Y-axis  = MAPPO and AAPPO loss
+#   Right Y-axis = MAPPO and AAPPO reward
+#
+# FIRST 1,000 EPISODES
+#
+# EXACTLY TWO EPS FILES ARE GENERATED.
+# ================================================================
+
+
+# ================================================================
+# 1. IMPORT LIBRARIES
+# ================================================================
+import re
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+from pathlib import Path
+from google.colab import drive
+
+
+# ================================================================
+# 2. MOUNT GOOGLE DRIVE
+# ================================================================
+drive.mount('/content/drive')
+
+
+
+# ================================================================
+# MAPPO REWARD COMPARISON ACROSS ALL LEARNING RATES
+# Maximum training episodes: 1000
+# Extracts MAPPO Reward only
+# ================================================================
+
+import re
+import pandas as pd
+import matplotlib.pyplot as plt
+from pathlib import Path
+from collections import defaultdict
+
+# ================================================================
+# 1. FILE DIRECTORY
+# ================================================================
+
+#LOG_DIR = Path("/content/drive/MyDrive/Utility")
+
+#LOG_FILE = LOG_DIR / "MAPPO vs AAPPO statistics v2.txt"
+
+#OUTPUT_FILE = LOG_DIR / "MAPPO_Reward_All_Learning_Rates.eps"
+
+#MAX_EPISODES = 1000
+
+import os
+import pandas as pd
+import matplotlib.pyplot as plt
+import matplotlib.ticker as ticker
+
+# ============================================================
+# 1. DIRECTORY AND FILE SETTINGS
+# ============================================================
+
+BASE_DIR = Path("/content/drive/MyDrive/KL")
+
+# Update this filename to match your actual CSV file
+FILE_PATH = os.path.join(BASE_DIR, "MAPPO_training_statistics_lr_0.001_batch_64.csv")
+
+OUTPUT_DIR = os.path.join(BASE_DIR, "Results")
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+OUTPUT_EPS = os.path.join(
+    OUTPUT_DIR, "MAPPO_Critic_Loss_With_KL_vs_Without_KL.eps"
+)
+
+OUTPUT_PNG = os.path.join(
+    OUTPUT_DIR, "MAPPO_Critic_Loss_With_KL_vs_Without_KL.png"
+)
+
+MAX_UPDATES = 1000
+
+# ============================================================
+# 2. LOAD DATA
+# ============================================================
+
+df = pd.read_csv(FILE_PATH)
+
+# Remove accidental spaces from column names and algorithm labels
+df.columns = df.columns.str.strip()
+df["algorithm"] = df["algorithm"].astype(str).str.strip()
+
+# Ensure numerical columns are correctly interpreted
+numeric_columns = [
+    "timestep",
+    "critic_loss",
+    "learning_rate",
+    "batch_size"
+]
+
+for col in numeric_columns:
+    df[col] = pd.to_numeric(df[col], errors="coerce")
+
+df = df.dropna(subset=numeric_columns)
+
+# Restrict the data to the first 1000 training updates
+df = df[df["timestep"].between(1, MAX_UPDATES)]
+
+# ============================================================
+# 3. ALGORITHM LABELS AND STYLES
+# ============================================================
+
+algorithm_styles = {
+    "MAPPO_w_KL": {
+        "label": "MAPPO w/KL",
+        "color": "blue",
+        "linestyle": "-",
+        "marker": "o"
+    },
+
+    "MAPPO_w_o_KL": {
+        "label": "MAPPO w/o KL",
+        "color": "red",
+        "linestyle": "--",
+        "marker": "s"
+    }
+}
+
+# ============================================================
+# 4. PLOT CRITIC LOSS
+# ============================================================
+
+plt.rcParams.update({
+    "font.family": "Times New Roman",
+    "font.size": 19,
+    "axes.labelsize": 21,
+    "xtick.labelsize": 18,
+    "ytick.labelsize": 18,
+    "legend.fontsize": 16,
+    "axes.edgecolor": "black",
+    "text.color": "black",
+    "axes.labelcolor": "black",
+    "xtick.color": "black",
+    "ytick.color": "black",
+    "savefig.dpi": 600,
+    "ps.fonttype": 42,
+    "pdf.fonttype": 42
+})
+
+fig, ax = plt.subplots(figsize=(11, 7))
+
+for algorithm, style in algorithm_styles.items():
+
+    model_data = df[df["algorithm"] == algorithm].copy()
+
+    if model_data.empty:
+        print(f"Warning: No data found for {algorithm}.")
+        continue
+
+    # Sort updates before plotting
+    model_data = model_data.sort_values("timestep")
+
+    # Automatically retrieve learning rate and batch size
+    learning_rates = model_data["learning_rate"].unique()
+    batch_sizes = model_data["batch_size"].unique()
+
+    lr_text = ", ".join(f"{lr:g}" for lr in learning_rates)
+    batch_text = ", ".join(f"{int(bs)}" for bs in batch_sizes)
+
+    legend_label = (
+        f"{style['label']} "
+        f"(LR={lr_text}, Batch={batch_text})"
+    )
+
+    ax.plot(
+        model_data["timestep"],
+        model_data["critic_loss"],
+        label=legend_label,
+        color=style["color"],
+        linestyle=style["linestyle"],
+        marker=style["marker"],
+        markersize=4,
+        markevery=max(1, len(model_data) // 20),
+        linewidth=2.2
+    )
+
+# ============================================================
+# 5. AXIS LABELS AND FORMATTING
+# ============================================================
+
+ax.set_xlabel("Training TimeStep", fontweight="bold")
+ax.set_ylabel("Critic Loss", fontweight="bold")
+
+ax.set_xlim(0, MAX_UPDATES)
+ax.set_xticks(range(0, MAX_UPDATES + 1, 100))
+
+# Scientific notation is useful when critic-loss values are large
+ax.ticklabel_format(
+    axis="y",
+    style="sci",
+    scilimits=(0, 0)
+)
+
+ax.yaxis.get_offset_text().set_fontsize(16)
+ax.yaxis.get_offset_text().set_color("black")
+
+# No grid lines
+ax.grid(False)
+
+# Black borders
+for spine in ax.spines.values():
+    spine.set_color("black")
+    spine.set_linewidth(1.2)
+
+# ============================================================
+# 6. LEGEND
+# ============================================================
+
+legend = ax.legend(
+    loc="best",
+    frameon=True,
+    edgecolor="black",
+    facecolor="white",
+    framealpha=1.0
+)
+
+for text_item in legend.get_texts():
+    text_item.set_color("black")
+
+plt.tight_layout()
+
+# ============================================================
+# 7. SAVE FIGURES
+# ============================================================
+
+plt.savefig(
+    OUTPUT_EPS,
+    format="eps",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+plt.savefig(
+    OUTPUT_PNG,
+    format="png",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+plt.show()
+
+print("\nPlot successfully generated.")
+print(f"EPS: {OUTPUT_EPS}")
+print(f"PNG: {OUTPUT_PNG}")
