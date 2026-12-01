@@ -1,0 +1,938 @@
+
+# ================================================================
+# MAPPO vs AAPPO: COMBINED REWARD AND LOSS ANALYSIS
+#
+# FIRST EPS FIGURE:
+#   Reward comparison:
+#   MAPPO and AAPPO at LR = 0.0003 and LR = 0.001
+#
+# SECOND EPS FIGURE:
+#   ONLY LR = 0.0003
+#   Left Y-axis  = MAPPO and AAPPO loss
+#   Right Y-axis = MAPPO and AAPPO reward
+#
+# FIRST 1,000 EPISODES
+#
+# EXACTLY TWO EPS FILES ARE GENERATED.
+# ================================================================
+
+
+# ================================================================
+# 1. IMPORT LIBRARIES
+# ================================================================
+import re
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+from pathlib import Path
+from google.colab import drive
+
+
+# ================================================================
+# 2. MOUNT GOOGLE DRIVE
+# ================================================================
+drive.mount('/content/drive')
+
+
+
+# ================================================================
+# MAPPO REWARD COMPARISON ACROSS ALL LEARNING RATES
+# Maximum training episodes: 1000
+# Extracts MAPPO Reward only
+# ================================================================
+
+import re
+import pandas as pd
+import matplotlib.pyplot as plt
+from pathlib import Path
+from collections import defaultdict
+
+# ================================================================
+# 1. FILE DIRECTORY
+# ================================================================
+
+LOG_DIR = Path("/content/drive/MyDrive/Utility")
+
+LOG_FILE = LOG_DIR / "MAPPO vs AAPPO statistics v2.txt"
+
+OUTPUT_FILE = LOG_DIR / "MAPPO_Reward_All_Learning_Rates.eps"
+
+MAX_EPISODES = 1000
+
+# ================================================================
+# 2. CHECK FILE
+# ================================================================
+
+if not LOG_FILE.exists():
+    raise FileNotFoundError(f"Log file not found: {LOG_FILE}")
+
+# ================================================================
+# 3. REGULAR EXPRESSIONS
+# ================================================================
+
+header_pattern = re.compile(
+    r"Training\s+with\s+LR\s*=\s*([0-9.eE+-]+)",
+    re.IGNORECASE
+)
+
+episode_pattern = re.compile(
+    r"LR\s*=\s*([0-9.eE+-]+)\s*\|"
+    r"\s*Ep\s*=\s*(\d+)\s*\|"
+    r"\s*MAPPO\s+Reward\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)",
+    re.IGNORECASE
+)
+
+# ================================================================
+# 4. READ AND EXTRACT MAPPO REWARDS
+# ================================================================
+
+results = defaultdict(list)
+detected_lrs = set()
+
+with open(LOG_FILE, "r", encoding="utf-8", errors="ignore") as file:
+
+    for line in file:
+
+        header_match = header_pattern.search(line)
+
+        if header_match:
+            detected_lrs.add(float(header_match.group(1)))
+
+        match = episode_pattern.search(line)
+
+        if match:
+
+            lr = float(match.group(1))
+            episode = int(match.group(2))
+            reward = float(match.group(3))
+
+            detected_lrs.add(lr)
+
+            # Retain only Episodes 1 to 1000
+            if 1 <= episode <= MAX_EPISODES:
+
+                results[lr].append({
+                    "Episode": episode,
+                    "MAPPO_Reward": reward
+                })
+
+# ================================================================
+# 5. VALIDATE EXTRACTED DATA
+# ================================================================
+
+if not results:
+    raise ValueError(
+        "No MAPPO reward records found within the first 1000 episodes."
+    )
+
+# ================================================================
+# 6. ORGANIZE DATA
+# ================================================================
+
+data = {}
+
+for lr in sorted(results):
+
+    df = pd.DataFrame(results[lr])
+
+    df = df.sort_values("Episode")
+
+    df = df.groupby("Episode", as_index=False).mean()
+
+    # Final episode truncation safeguard
+    df = df[df["Episode"] <= MAX_EPISODES]
+
+    if not df.empty:
+        data[lr] = df
+
+# ================================================================
+# 7. DISPLAY DETECTED LEARNING RATES
+# ================================================================
+
+print("\nMAPPO Learning Rate Statistics")
+print("=" * 65)
+
+for lr, df in data.items():
+
+    print(
+        f"LR = {lr:.2e} | "
+        f"Episodes = {len(df)} | "
+        f"Maximum Episode = {df['Episode'].max()} | "
+        f"Mean Reward = {df['MAPPO_Reward'].mean():.4f}"
+    )
+
+print("=" * 65)
+
+# ================================================================
+# 8. PLOT MAPPO REWARD
+# ================================================================
+
+plt.rcParams.update({
+    "font.family": "Times New Roman",
+    "font.size": 19,
+    "axes.labelsize": 21,
+    "xtick.labelsize": 18,
+    "ytick.labelsize": 18,
+    "legend.fontsize": 16,
+    "axes.linewidth": 1.5,
+    "ps.fonttype": 42,
+    "pdf.fonttype": 42
+})
+
+fig, ax = plt.subplots(figsize=(11, 7))
+
+markers = ['o', 's', '^', 'D', 'v', 'P', 'X', '*', '<', '>']
+
+linestyles = ['-', '--', '-.', ':']
+
+for i, (lr, df) in enumerate(data.items()):
+
+    ax.plot(
+        df["Episode"],
+        df["MAPPO_Reward"],
+        label=f"MAPPO (LR={lr:.0e})",
+        linewidth=2.5,
+        linestyle=linestyles[i % len(linestyles)],
+        marker=markers[i % len(markers)],
+        markersize=4,
+        markevery=max(1, len(df) // 20)
+    )
+
+# ================================================================
+# 9. AXIS FORMATTING
+# ================================================================
+
+ax.set_xlabel("Training Episodes", fontweight="bold")
+
+ax.set_ylabel("Cumulative Reward", fontweight="bold")
+
+ax.set_xlim(0, MAX_EPISODES)
+
+ax.tick_params(
+    axis="both",
+    which="major",
+    direction="in",
+    length=6,
+    width=1.4
+)
+
+# Remove grid lines
+ax.grid(False)
+
+# Legend
+ax.legend(
+    loc="best",
+    frameon=True,
+    fancybox=False,
+    edgecolor="black",
+    ncol=2
+)
+
+# Figure borders
+for spine in ax.spines.values():
+    spine.set_linewidth(1.5)
+
+plt.tight_layout()
+
+# ================================================================
+# 10. SAVE AND DISPLAY
+# ================================================================
+
+plt.savefig(
+    OUTPUT_FILE,
+    format="eps",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+plt.show()
+
+print("\nFigure saved successfully:")
+print(OUTPUT_FILE)
+
+print(f"\nTotal learning rates plotted: {len(data)}")
+print(f"Maximum training episodes: {MAX_EPISODES}")
+
+
+
+
+
+# ================================================================
+# MAPPO VS AAPPO REWARD COMPARISON ACROSS ALL LEARNING RATES
+# Maximum training episodes: 1000
+# Distinct colors, markers, and line styles
+# ================================================================
+
+
+
+
+
+
+# ================================================================
+# MAPPO VS AAPPO REWARD COMPARISON ACROSS ALL LEARNING RATES
+# Maximum training episodes: 1000
+# Separate colors for each algorithm and learning rate
+# ================================================================
+
+import re
+import pandas as pd
+import matplotlib.pyplot as plt
+from pathlib import Path
+from collections import defaultdict
+
+# ================================================================
+# 1. FILE DIRECTORY
+# ================================================================
+
+LOG_DIR = Path("/content/drive/MyDrive/Utility")
+
+LOG_FILE = LOG_DIR / "MAPPO vs AAPPO statistics v2.txt"
+
+OUTPUT_FILE = LOG_DIR / "MAPPO_AAPPO_Reward_All_Learning_Rates2e.eps"
+
+MAX_EPISODES = 1000
+
+# ================================================================
+# 2. CHECK FILE
+# ================================================================
+
+if not LOG_FILE.exists():
+    raise FileNotFoundError(f"Log file not found: {LOG_FILE}")
+
+# ================================================================
+# 3. REGULAR EXPRESSIONS
+# ================================================================
+
+header_pattern = re.compile(
+    r"Training\s+with\s+LR\s*=\s*([0-9.eE+-]+)",
+    re.IGNORECASE
+)
+
+episode_pattern = re.compile(
+    r"LR\s*=\s*([0-9.eE+-]+)\s*\|"
+    r"\s*Ep\s*=\s*(\d+)\s*\|"
+    r"\s*MAPPO\s+Reward\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)"
+    r"\s*,\s*Loss\s*=\s*[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?"
+    r"\s*\|\s*AAPPO\s+Reward\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)",
+    re.IGNORECASE
+)
+
+# ================================================================
+# 4. READ AND EXTRACT REWARDS
+# ================================================================
+
+results = defaultdict(list)
+detected_lrs = set()
+
+with open(LOG_FILE, "r", encoding="utf-8", errors="ignore") as file:
+
+    for line in file:
+
+        header_match = header_pattern.search(line)
+
+        if header_match:
+            detected_lrs.add(float(header_match.group(1)))
+
+        match = episode_pattern.search(line)
+
+        if match:
+
+            lr = float(match.group(1))
+            episode = int(match.group(2))
+
+            mappo_reward = float(match.group(3))
+            aappo_reward = float(match.group(4))
+
+            detected_lrs.add(lr)
+
+            if 1 <= episode <= MAX_EPISODES:
+
+                results[lr].append({
+                    "Episode": episode,
+                    "MAPPO_Reward": mappo_reward,
+                    "AAPPO_Reward": aappo_reward
+                })
+
+# ================================================================
+# 5. VALIDATE DATA
+# ================================================================
+
+if not results:
+    raise ValueError(
+        "No MAPPO/AAPPO reward records found within the first "
+        "1000 episodes."
+    )
+
+# ================================================================
+# 6. ORGANIZE DATA
+# ================================================================
+
+data = {}
+
+for lr in sorted(results):
+
+    df = pd.DataFrame(results[lr])
+
+    df = df.sort_values("Episode")
+
+    df = df.groupby("Episode", as_index=False).mean()
+
+    df = df[df["Episode"] <= MAX_EPISODES]
+
+    if not df.empty:
+        data[lr] = df
+
+# ================================================================
+# 7. DISPLAY STATISTICS
+# ================================================================
+
+print("\nMAPPO vs AAPPO Reward Statistics")
+print("=" * 85)
+
+for lr, df in data.items():
+
+    print(
+        f"LR = {lr:.2e} | "
+        f"Episodes = {len(df)} | "
+        f"Maximum Episode = {df['Episode'].max()} | "
+        f"MAPPO Mean = {df['MAPPO_Reward'].mean():.4f} | "
+        f"AAPPO Mean = {df['AAPPO_Reward'].mean():.4f}"
+    )
+
+print("=" * 85)
+
+# ================================================================
+# 8. PLOT CONFIGURATION
+# ================================================================
+
+plt.rcParams.update({
+    "font.family": "Times New Roman",
+    "font.size": 19,
+    "axes.labelsize": 21,
+    "xtick.labelsize": 18,
+    "ytick.labelsize": 18,
+    "legend.fontsize": 19,
+    "axes.linewidth": 1.5,
+    "ps.fonttype": 42,
+    "pdf.fonttype": 42
+})
+
+fig, ax = plt.subplots(figsize=(12, 7.5))
+
+# ================================================================
+# 9. COLOR ASSIGNMENTS
+# ================================================================
+
+# MAPPO learning-rate colors
+MAPPO_COLORS = [
+    "#0072B2",   # Blue
+    "#009E73",   # Green
+    "#CC79A7"    # Pink
+]
+
+# AAPPO learning-rate colors
+AAPPO_COLORS = [
+    "#E69F00",   # Orange
+    "#D62728",   # Red
+    "#8C564B"    # Brown
+]
+
+# Distinct algorithm markers
+MAPPO_MARKER = "o"
+AAPPO_MARKER = "s"
+
+# Different line styles for additional learning rates
+linestyles = [
+    "-",
+    "-",
+    "-",
+    "-",
+    (0, (5, 2)),
+    (0, (3, 1, 1, 1))
+]
+
+# ================================================================
+# 10. PLOT MAPPO AND AAPPO
+# ================================================================
+
+for i, (lr, df) in enumerate(data.items()):
+
+    mark_interval = max(1, len(df) // 15)
+
+    linestyle = linestyles[i % len(linestyles)]
+
+    # Cycle through the specified colors if more than 3 LRs
+    mappo_color = MAPPO_COLORS[i % len(MAPPO_COLORS)]
+    aappo_color = AAPPO_COLORS[i % len(AAPPO_COLORS)]
+
+    # ------------------------------------------------------------
+    # MAPPO REWARD
+    # ------------------------------------------------------------
+
+    ax.plot(
+        df["Episode"],
+        df["MAPPO_Reward"],
+        label=f"MAPPO (lr={lr:.0e})",
+        color=mappo_color,
+        linewidth=6,
+        linestyle=linestyle,
+        marker=MAPPO_MARKER,
+        markersize=18,
+        markerfacecolor="white",
+        markeredgecolor=mappo_color,
+        markeredgewidth=1.5,
+        markevery=mark_interval,
+        zorder=3
+    )
+
+    # ------------------------------------------------------------
+    # AAPPO REWARD
+    # ------------------------------------------------------------
+
+    ax.plot(
+        df["Episode"],
+        df["AAPPO_Reward"],
+        label=f"AAPPO (lr={lr:.0e})",
+        color=aappo_color,
+        linewidth=6,
+        linestyle=linestyle,
+        marker=AAPPO_MARKER,
+        markersize=12,
+        markerfacecolor="white",
+        markeredgecolor=aappo_color,
+        markeredgewidth=1.5,
+        markevery=mark_interval,
+        zorder=4
+    )
+
+
+# ================================================================
+# 11. AXIS FORMATTING
+# ================================================================
+
+ax.set_xlabel("Training Episodes", fontweight="bold")
+
+ax.set_ylabel("Cumulative Reward", fontweight="bold")
+
+# Small allowance between the y-axis and the beginning of curves
+ax.set_xlim(-15, MAX_EPISODES)
+
+# Keep the first major x-axis tick at zero
+ax.set_xticks(range(0, MAX_EPISODES + 1, 100))
+
+ax.tick_params(
+    axis="both",
+    which="major",
+    direction="in",
+    length=6,
+    width=1.4
+)
+
+# Remove all grid lines
+ax.grid(False)
+
+# ================================================================
+# 12. LEGEND
+# ================================================================
+
+ax.legend(
+    loc="best",
+    frameon=True,
+    fancybox=False,
+    edgecolor="black",
+    facecolor="white",
+    framealpha=1,
+    ncol=2,
+    handlelength=3,
+    handletextpad=0.7,
+    columnspacing=1.2,
+    markerscale=1.1
+)
+
+# ================================================================
+# 13. BORDER FORMATTING
+# ================================================================
+
+for spine in ax.spines.values():
+    spine.set_linewidth(1.5)
+
+plt.tight_layout()
+
+# ================================================================
+# 14. SAVE AND DISPLAY
+# ================================================================
+
+plt.savefig(
+    OUTPUT_FILE,
+    format="eps",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+plt.show()
+
+print("\nFigure saved successfully:")
+print(OUTPUT_FILE)
+
+print(f"\nLearning rates plotted: {len(data)}")
+print(f"Total curves plotted: {2 * len(data)}")
+print(f"Maximum training episodes: {MAX_EPISODES}")
+
+
+
+
+
+
+
+
+
+# ================================================================
+# MAPPO VS AAPPO: LOSS AND REWARD COMPARISON
+# Learning Rate: 0.001
+# Dual Y-axis: Loss (Left) and Reward (Right)
+# ================================================================
+
+import re
+import pandas as pd
+import matplotlib.pyplot as plt
+from pathlib import Path
+
+# ================================================================
+# 1. FILE DIRECTORY AND CONFIGURATION
+# ================================================================
+
+LOG_DIR = Path("/content/drive/MyDrive/Utility")
+
+LOG_FILE = LOG_DIR / "MAPPO vs AAPPO statistics v2.txt"
+
+OUTPUT_FILE = LOG_DIR / "MAPPO_AAPPO_Loss_Reward_LR003m.eps"
+
+TARGET_LR = 0.001
+
+MAX_EPISODES = 1000
+
+# ================================================================
+# 2. CHECK FILE
+# ================================================================
+
+if not LOG_FILE.exists():
+    raise FileNotFoundError(f"Log file not found: {LOG_FILE}")
+
+# ================================================================
+# 3. REGULAR EXPRESSIONS
+# ================================================================
+
+episode_pattern = re.compile(
+    r"LR\s*=\s*([0-9.eE+-]+)\s*\|"
+    r"\s*Ep\s*=\s*(\d+)\s*\|"
+    r"\s*MAPPO\s+Reward\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)"
+    r"\s*,\s*Loss\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)"
+    r"\s*\|\s*AAPPO\s+Reward\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)"
+    r"\s*,\s*Loss\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)",
+    re.IGNORECASE
+)
+
+# ================================================================
+# 4. EXTRACT DATA FOR LR = 0.001
+# ================================================================
+
+records = []
+
+with open(LOG_FILE, "r", encoding="utf-8", errors="ignore") as file:
+
+    for line in file:
+
+        match = episode_pattern.search(line)
+
+        if match:
+
+            lr = float(match.group(1))
+            episode = int(match.group(2))
+
+            if abs(lr - TARGET_LR) < 1e-10 and 1 <= episode <= MAX_EPISODES:
+
+                records.append({
+                    "Episode": episode,
+                    "MAPPO_Reward": float(match.group(3)),
+                    "MAPPO_Loss": float(match.group(4)),
+                    "AAPPO_Reward": float(match.group(5)),
+                    "AAPPO_Loss": float(match.group(6))
+                })
+
+# ================================================================
+# 5. VALIDATE AND ORGANIZE DATA
+# ================================================================
+
+if not records:
+    raise ValueError(
+        f"No records found for LR={TARGET_LR} "
+        f"within the first {MAX_EPISODES} episodes. "
+        "Check the log file structure."
+    )
+
+df = pd.DataFrame(records)
+
+df = df.sort_values("Episode")
+
+# Handle duplicate episodes
+df = df.groupby("Episode", as_index=False).mean()
+
+print("\nExtracted Training Statistics")
+print("=" * 65)
+
+print(f"Learning Rate: {TARGET_LR}")
+print(f"Number of Episodes: {len(df)}")
+print(f"Maximum Episode: {df['Episode'].max()}")
+
+print("\nMean Statistics:")
+print(df[[
+    "MAPPO_Reward",
+    "MAPPO_Loss",
+    "AAPPO_Reward",
+    "AAPPO_Loss"
+]].mean())
+
+print("=" * 65)
+
+# ================================================================
+# 6. FONT CONFIGURATION
+# ================================================================
+
+plt.rcParams.update({
+    "font.family": "Times New Roman",
+    "font.size": 19,
+    "axes.labelsize": 21,
+    "xtick.labelsize": 18,
+    "ytick.labelsize": 18,
+    "legend.fontsize": 20,
+    "axes.linewidth": 1.5,
+    "text.color": "black",
+    "axes.labelcolor": "black",
+    "xtick.color": "black",
+    "ytick.color": "black",
+    "ps.fonttype": 42,
+    "pdf.fonttype": 42
+})
+
+# ================================================================
+# 7. CREATE DUAL Y-AXIS FIGURE
+# ================================================================
+
+fig, ax1 = plt.subplots(figsize=(12, 7.5))
+
+# Right y-axis
+ax2 = ax1.twinx()
+
+# ================================================================
+# 8. COLOR AND MARKER CONFIGURATION
+# ================================================================
+
+# MAPPO: Blue, circular markers
+MAPPO_COLOR = "#0072B2"
+MAPPO_MARKER = "o"
+
+# AAPPO: Red, square markers
+AAPPO_COLOR = "#D62728"
+AAPPO_MARKER = "s"
+
+mark_interval = max(1, len(df) // 15)
+
+# ================================================================
+# 9. PLOT LOSS ON LEFT Y-AXIS
+# ================================================================
+
+# MAPPO Loss
+ax1.plot(
+    df["Episode"],
+    df["MAPPO_Loss"],
+    label="MAPPO Loss, lr=1e-03",
+    color=MAPPO_COLOR,
+    linewidth=6,
+    linestyle="-",
+    marker=MAPPO_MARKER,
+    markersize=18,
+    markerfacecolor="white",
+    markeredgecolor=MAPPO_COLOR,
+    markeredgewidth=1.5,
+    markevery=mark_interval
+)
+
+# AAPPO Loss
+ax1.plot(
+    df["Episode"],
+    df["AAPPO_Loss"],
+    label="AAPPO Loss, lr=1e-03",
+    color=AAPPO_COLOR,
+    linewidth=6,
+    linestyle="--",
+    marker=AAPPO_MARKER,
+    markersize=6,
+    markerfacecolor="white",
+    markeredgecolor=AAPPO_COLOR,
+    markeredgewidth=1.5,
+    markevery=mark_interval
+)
+
+# ================================================================
+# 10. PLOT REWARD ON RIGHT Y-AXIS
+# ================================================================
+
+# MAPPO Reward
+ax2.plot(
+    df["Episode"],
+    df["MAPPO_Reward"],
+    label="MAPPO Reward, lr=1e-03",
+    color=MAPPO_COLOR,
+    linewidth=6,
+    linestyle="-.",
+    marker="^",
+    markersize=12,
+    markerfacecolor="white",
+    markeredgecolor=MAPPO_COLOR,
+    markeredgewidth=1.5,
+    markevery=mark_interval
+)
+
+# AAPPO Reward
+ax2.plot(
+    df["Episode"],
+    df["AAPPO_Reward"],
+    label="AAPPO Reward, lr=1e-03",
+    color=AAPPO_COLOR,
+    linewidth=6,
+    linestyle=":",
+    marker="D",
+    markersize=2,
+    markerfacecolor="white",
+    markeredgecolor=AAPPO_COLOR,
+    markeredgewidth=1.5,
+    markevery=mark_interval
+)
+
+# ================================================================
+# 11. AXIS LABELS
+# ================================================================
+
+ax1.set_xlabel(
+    "Training Episodes",
+    fontweight="bold",
+    color="black"
+)
+
+ax1.set_ylabel(
+    "Loss",
+    fontweight="bold",
+    color="black"
+)
+
+ax2.set_ylabel(
+    "Cumulative Reward",
+    fontweight="bold",
+    color="black"
+)
+
+# ================================================================
+# 12. AXIS LIMITS AND TICKS
+# ================================================================
+
+# Small left-side allowance
+ax1.set_xlim(-15, MAX_EPISODES)
+
+ax1.set_xticks(range(0, MAX_EPISODES + 1, 100))
+
+# ================================================================
+# 13. TICK FORMATTING
+# ================================================================
+
+ax1.tick_params(
+    axis="both",
+    which="major",
+    direction="in",
+    length=6,
+    width=1.4,
+    colors="black"
+)
+
+ax2.tick_params(
+    axis="y",
+    which="major",
+    direction="in",
+    length=6,
+    width=1.4,
+    colors="black"
+)
+
+# Ensure all tick labels are black
+for label in (
+    ax1.get_xticklabels()
+    + ax1.get_yticklabels()
+    + ax2.get_yticklabels()
+):
+    label.set_color("black")
+
+# No grid lines
+ax1.grid(False)
+ax2.grid(False)
+
+# ================================================================
+# 14. COMBINED LEGEND
+# ================================================================
+
+lines1, labels1 = ax1.get_legend_handles_labels()
+lines2, labels2 = ax2.get_legend_handles_labels()
+
+legend = ax1.legend(
+    lines1 + lines2,
+    labels1 + labels2,
+    loc="best",
+    frameon=True,
+    fancybox=False,
+    edgecolor="black",
+    facecolor="white",
+    framealpha=1,
+    ncol=2,
+    handlelength=3,
+    columnspacing=1.5
+)
+
+# All legend writings in black
+for text in legend.get_texts():
+    text.set_color("black")
+
+# ================================================================
+# 15. BORDER FORMATTING
+# ================================================================
+
+for spine in ax1.spines.values():
+    spine.set_linewidth(1.5)
+    spine.set_color("black")
+
+for spine in ax2.spines.values():
+    spine.set_linewidth(1.5)
+    spine.set_color("black")
+
+plt.tight_layout()
+
+# ================================================================
+# 16. SAVE AND DISPLAY
+# ================================================================
+
+plt.savefig(
+    OUTPUT_FILE,
+    format="eps",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+plt.show()
+
+print("\nFigure saved successfully:")
+print(OUTPUT_FILE)
+
+print("\nPlotted metrics:")
+print("Left Y-axis: MAPPO and AAPPO Loss")
+print("Right Y-axis: MAPPO and AAPPO Reward")
+print(f"Learning Rate: {TARGET_LR}")
+print(f"Maximum Episodes: {MAX_EPISODES}")
+
