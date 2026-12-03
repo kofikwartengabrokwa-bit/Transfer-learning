@@ -1,0 +1,970 @@
+# ============================================================
+# MAPPO CRITIC LOSS: WITH KL VS WITHOUT KL
+# FIRST 1000 TRAINING UPDATES
+#
+# Introduces moving-average smoothing.
+# All existing configurations are preserved.
+# ============================================================
+
+
+# ============================================================
+# 1. IMPORT LIBRARIES
+# ============================================================
+
+import os
+import pandas as pd
+import matplotlib.pyplot as plt
+import matplotlib.ticker as ticker
+
+from pathlib import Path
+
+
+# ============================================================
+# 2. DIRECTORY AND FILE SETTINGS
+# ============================================================
+
+BASE_DIR = Path("/content/drive/MyDrive/KL")
+
+FILE_PATH = os.path.join(
+    BASE_DIR,
+    "MAPPO_training_statistics_lr_0.001_batch_64.csv"
+)
+
+OUTPUT_DIR = os.path.join(BASE_DIR, "Results")
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+OUTPUT_EPS = os.path.join(
+    OUTPUT_DIR,
+    "MAPPO_Critic_Loss_With_KL_vs_Without_KL1.png"
+)
+
+OUTPUT_PNG = os.path.join(
+    OUTPUT_DIR,
+    "MAPPO_Critic_Loss_With_KL_vs_Without_KL1.eps"
+)
+
+MAX_UPDATES = 1000
+
+# ============================================================
+# 3. SMOOTHING CONFIGURATION
+# ============================================================
+
+SMOOTHING_WINDOW = 13
+
+# ============================================================
+# 4. LOAD DATA
+# ============================================================
+
+df = pd.read_csv(FILE_PATH)
+
+df.columns = df.columns.str.strip()
+df["algorithm"] = df["algorithm"].astype(str).str.strip()
+
+numeric_columns = [
+    "timestep",
+    "critic_loss",
+    "learning_rate",
+    "batch_size"
+]
+
+for col in numeric_columns:
+    df[col] = pd.to_numeric(df[col], errors="coerce")
+
+df = df.dropna(subset=numeric_columns)
+
+# Restrict to the first 1000 training updates
+df = df[df["timestep"].between(1, MAX_UPDATES)]
+
+
+# ============================================================
+# 5. ALGORITHM LABELS AND STYLES
+# ============================================================
+
+algorithm_styles = {
+
+    "MAPPO_w_KL": {
+        "label": "MAPPO w/KL",
+        "color": "blue",
+        "linestyle": "-",
+        "marker": "o"
+    },
+
+    "MAPPO_w_o_KL": {
+        "label": "MAPPO w/o KL",
+        "color": "red",
+        "linestyle": "--",
+        "marker": "s"
+    }
+}
+
+
+# ============================================================
+# 6. PLOT CONFIGURATION
+# ============================================================
+
+plt.rcParams.update({
+    "font.family": "Times New Roman",
+    "font.size": 19,
+    "axes.labelsize": 21,
+    "xtick.labelsize": 18,
+    "ytick.labelsize": 18,
+    "legend.fontsize": 21,
+    "axes.edgecolor": "black",
+    "text.color": "black",
+    "axes.labelcolor": "black",
+    "xtick.color": "black",
+    "ytick.color": "black",
+    "savefig.dpi": 600,
+    "ps.fonttype": 42,
+    "pdf.fonttype": 42
+})
+
+
+# ============================================================
+# 7. PLOT CRITIC LOSS WITH MOVING-AVERAGE SMOOTHING
+# ============================================================
+
+fig, ax = plt.subplots(figsize=(11, 7))
+
+for algorithm, style in algorithm_styles.items():
+
+    model_data = df[
+        df["algorithm"] == algorithm
+    ].copy()
+
+    if model_data.empty:
+        print(f"Warning: No data found for {algorithm}.")
+        continue
+
+    # Sort training updates
+    model_data = model_data.sort_values("timestep")
+
+    # Retrieve learning rate and batch size
+    learning_rates = model_data["learning_rate"].unique()
+    batch_sizes = model_data["batch_size"].unique()
+
+    lr_text = ", ".join(f"{lr:g}" for lr in learning_rates)
+    batch_text = ", ".join(f"{int(bs)}" for bs in batch_sizes)
+
+    legend_label = (
+        f"{style['label']} "
+        f"(LR={lr_text}, Batch={batch_text})"
+    )
+
+    # --------------------------------------------------------
+    # MOVING-AVERAGE SMOOTHING
+    # --------------------------------------------------------
+
+    model_data["smoothed_critic_loss"] = (
+        model_data["critic_loss"]
+        .rolling(
+            window=SMOOTHING_WINDOW,
+            min_periods=1,
+            center=True
+        )
+        .mean()
+    )
+
+    # --------------------------------------------------------
+    # PLOT SMOOTHED CURVE
+    # --------------------------------------------------------
+
+    ax.plot(
+        model_data["timestep"],
+        model_data["smoothed_critic_loss"],
+        label=legend_label,
+        color=style["color"],
+        linestyle=style["linestyle"],
+        marker=style["marker"],
+        markersize=4,
+        markevery=max(1, len(model_data) // 20),
+        linewidth=2.2
+    )
+
+
+# ============================================================
+# 8. AXIS LABELS AND FORMATTING
+# ============================================================
+
+ax.set_xlabel(
+    "Training TimeStep",
+    fontweight="bold"
+)
+
+ax.set_ylabel(
+    "Critic Loss",
+    fontweight="bold"
+)
+
+ax.set_xlim(0, MAX_UPDATES)
+ax.set_xticks(range(0, MAX_UPDATES + 1, 100))
+
+# Scientific notation
+ax.ticklabel_format(
+    axis="y",
+    style="sci",
+    scilimits=(0, 0)
+)
+
+ax.yaxis.get_offset_text().set_fontsize(16)
+ax.yaxis.get_offset_text().set_color("black")
+
+# No grid lines
+ax.grid(False)
+
+# Black borders
+for spine in ax.spines.values():
+    spine.set_color("black")
+    spine.set_linewidth(1.2)
+
+
+# ============================================================
+# 9. LEGEND
+# ============================================================
+
+legend = ax.legend(
+    loc="best",
+    frameon=True,
+    edgecolor="black",
+    facecolor="white",
+    framealpha=1.0
+)
+
+for text_item in legend.get_texts():
+    text_item.set_color("black")
+
+
+plt.tight_layout()
+
+
+# ============================================================
+# 10. SAVE FIGURES
+# ============================================================
+
+plt.savefig(
+    OUTPUT_EPS,
+    format="eps",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+plt.savefig(
+    OUTPUT_PNG,
+    format="png",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+plt.show()
+
+
+# ============================================================
+# 11. CONFIRMATION
+# ============================================================
+
+print("\nPlot successfully generated.")
+
+print(f"Smoothing window: {SMOOTHING_WINDOW}")
+print(f"EPS: {OUTPUT_EPS}")
+print(f"PNG: {OUTPUT_PNG}")
+
+
+
+
+
+
+
+# ============================================================
+# MAPPO CRITIC LOSS: WITH KL VS WITHOUT KL
+#
+# FIRST 1000 TRAINING UPDATES
+#
+# FEATURES:
+# 1. Moving-average smoothing (window = 5)
+# 2. Mean, SD, median, minimum and maximum
+# 3. Absolute and percentage mean differences
+# 4. Paired t-test
+# 5. Wilcoxon signed-rank test
+# 6. 95% confidence interval of paired mean difference
+# 7. Statistical results saved as CSV
+#
+# EXISTING PLOT CONFIGURATION PRESERVED
+# ============================================================
+
+
+# ============================================================
+# 1. IMPORT LIBRARIES
+# ============================================================
+
+import os
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+from pathlib import Path
+from scipy import stats
+
+
+# ============================================================
+# 2. DIRECTORY AND FILE SETTINGS
+# ============================================================
+
+BASE_DIR = Path("/content/drive/MyDrive/KL")
+
+FILE_PATH = os.path.join(
+    BASE_DIR,
+    "MAPPO_training_statistics_lr_0.001_batch_64.csv"
+)
+
+OUTPUT_DIR = os.path.join(BASE_DIR, "Results")
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+OUTPUT_EPS = os.path.join(
+    OUTPUT_DIR,
+    "MAPPO_Critic_Loss_With_KL_vs_Without_KLm2.eps"
+)
+
+OUTPUT_PNG = os.path.join(
+    OUTPUT_DIR,
+    "MAPPO_Critic_Loss_With_KL_vs_Without_KL.png"
+)
+
+OUTPUT_STATS = os.path.join(
+    OUTPUT_DIR,
+    "MAPPO_Critic_Loss_Statistical_Comparison.csv"
+)
+
+MAX_UPDATES = 1000
+
+
+# ============================================================
+# 3. SMOOTHING CONFIGURATION
+# ============================================================
+
+SMOOTHING_WINDOW = 5
+
+
+# ============================================================
+# 4. LOAD DATA
+# ============================================================
+
+df = pd.read_csv(FILE_PATH)
+
+df.columns = df.columns.str.strip()
+
+df["algorithm"] = (
+    df["algorithm"].astype(str).str.strip()
+)
+
+numeric_columns = [
+    "timestep",
+    "critic_loss",
+    "learning_rate",
+    "batch_size"
+]
+
+for col in numeric_columns:
+    df[col] = pd.to_numeric(
+        df[col],
+        errors="coerce"
+    )
+
+df = df.dropna(subset=numeric_columns)
+
+# First 1000 training updates
+df = df[
+    df["timestep"].between(1, MAX_UPDATES)
+].copy()
+
+
+# ============================================================
+# 5. ALGORITHM LABELS AND STYLES
+# ============================================================
+
+algorithm_styles = {
+
+    "MAPPO_w_KL": {
+        "label": "MAPPO w/KL",
+        "color": "blue",
+        "linestyle": "-",
+        "marker": "o"
+    },
+
+    "MAPPO_w_o_KL": {
+        "label": "MAPPO w/o KL",
+        "color": "red",
+        "linestyle": "--",
+        "marker": "s"
+    }
+}
+
+
+# ============================================================
+# 6. PREPARE PAIRED STATISTICAL OBSERVATIONS
+# ============================================================
+
+# Aggregate duplicate observations at the same timestep,
+# if any, before performing paired comparisons.
+
+with_kl = (
+    df[df["algorithm"] == "MAPPO_w_KL"]
+    .groupby("timestep")["critic_loss"]
+    .mean()
+    .rename("MAPPO_w_KL")
+)
+
+without_kl = (
+    df[df["algorithm"] == "MAPPO_w_o_KL"]
+    .groupby("timestep")["critic_loss"]
+    .mean()
+    .rename("MAPPO_w_o_KL")
+)
+
+# Match both algorithms at identical training updates
+paired_data = pd.concat(
+    [with_kl, without_kl],
+    axis=1,
+    join="inner"
+).dropna()
+
+if len(paired_data) < 2:
+    raise ValueError(
+        "Insufficient paired observations for statistical testing."
+    )
+
+# Original, unsmoothed observations
+x = paired_data["MAPPO_w_KL"].to_numpy()
+y = paired_data["MAPPO_w_o_KL"].to_numpy()
+
+# Positive difference means lower critic loss with KL
+differences = y - x
+
+n = len(differences)
+
+
+# ============================================================
+# 7. DESCRIPTIVE STATISTICS
+# ============================================================
+
+mean_kl = np.mean(x)
+mean_without_kl = np.mean(y)
+
+sd_kl = np.std(x, ddof=1)
+sd_without_kl = np.std(y, ddof=1)
+
+median_kl = np.median(x)
+median_without_kl = np.median(y)
+
+min_kl = np.min(x)
+min_without_kl = np.min(y)
+
+max_kl = np.max(x)
+max_without_kl = np.max(y)
+
+mean_difference = np.mean(differences)
+
+absolute_difference = abs(mean_difference)
+
+# Percentage reduction relative to MAPPO without KL
+if mean_without_kl != 0:
+
+    percentage_reduction = (
+        (mean_without_kl - mean_kl)
+        / abs(mean_without_kl)
+    ) * 100
+
+else:
+    percentage_reduction = np.nan
+
+
+# ============================================================
+# 8. 95% CONFIDENCE INTERVAL
+# ============================================================
+
+standard_error = (
+    stats.sem(differences)
+)
+
+critical_value = stats.t.ppf(
+    0.975,
+    df=n - 1
+)
+
+ci_lower = (
+    mean_difference
+    - critical_value * standard_error
+)
+
+ci_upper = (
+    mean_difference
+    + critical_value * standard_error
+)
+
+
+# ============================================================
+# 9. PAIRED STATISTICAL SIGNIFICANCE TESTS
+# ============================================================
+
+# Paired t-test
+t_statistic, t_pvalue = stats.ttest_rel(
+    y,
+    x,
+    nan_policy="omit"
+)
+
+# Wilcoxon signed-rank test
+try:
+
+    wilcoxon_statistic, wilcoxon_pvalue = (
+        stats.wilcoxon(
+            y,
+            x,
+            alternative="two-sided",
+            zero_method="wilcox",
+            method="auto"
+        )
+    )
+
+except ValueError:
+
+    wilcoxon_statistic = np.nan
+    wilcoxon_pvalue = np.nan
+
+
+# ============================================================
+# 10. EFFECT SIZE: COHEN'S DZ
+# ============================================================
+
+sd_difference = np.std(
+    differences,
+    ddof=1
+)
+
+if sd_difference > 0:
+
+    cohens_dz = (
+        mean_difference / sd_difference
+    )
+
+else:
+    cohens_dz = np.nan
+
+
+# ============================================================
+# 11. STATISTICAL INTERPRETATION
+# ============================================================
+
+alpha = 0.05
+
+if t_pvalue < alpha:
+    t_interpretation = "Statistically significant"
+else:
+    t_interpretation = "Not statistically significant"
+
+if wilcoxon_pvalue < alpha:
+    wilcoxon_interpretation = "Statistically significant"
+else:
+    wilcoxon_interpretation = "Not statistically significant"
+
+
+# ============================================================
+# 12. CREATE STATISTICAL SUMMARY
+# ============================================================
+
+statistics_summary = pd.DataFrame({
+
+    "Metric": [
+
+        "Number of paired training updates",
+
+        "Mean critic loss",
+        "Standard deviation",
+        "Median critic loss",
+        "Minimum critic loss",
+        "Maximum critic loss",
+
+        "Mean paired difference (Without KL - With KL)",
+        "Absolute mean difference",
+        "Percentage reduction with KL",
+
+        "95% CI lower bound",
+        "95% CI upper bound",
+
+        "Paired t-test statistic",
+        "Paired t-test p-value",
+
+        "Wilcoxon test statistic",
+        "Wilcoxon p-value",
+
+        "Cohen's dz",
+
+        "Significance level"
+    ],
+
+    "MAPPO w/KL": [
+
+        n,
+
+        mean_kl,
+        sd_kl,
+        median_kl,
+        min_kl,
+        max_kl,
+
+        np.nan,
+        np.nan,
+        np.nan,
+
+        np.nan,
+        np.nan,
+
+        np.nan,
+        np.nan,
+
+        np.nan,
+        np.nan,
+
+        np.nan,
+        alpha
+    ],
+
+    "MAPPO w/o KL": [
+
+        n,
+
+        mean_without_kl,
+        sd_without_kl,
+        median_without_kl,
+        min_without_kl,
+        max_without_kl,
+
+        np.nan,
+        np.nan,
+        np.nan,
+
+        np.nan,
+        np.nan,
+
+        np.nan,
+        np.nan,
+
+        np.nan,
+        np.nan,
+
+        np.nan,
+        alpha
+    ],
+
+    "Comparison": [
+
+        n,
+
+        np.nan,
+        np.nan,
+        np.nan,
+        np.nan,
+        np.nan,
+
+        mean_difference,
+        absolute_difference,
+        percentage_reduction,
+
+        ci_lower,
+        ci_upper,
+
+        t_statistic,
+        t_pvalue,
+
+        wilcoxon_statistic,
+        wilcoxon_pvalue,
+
+        cohens_dz,
+        alpha
+    ]
+})
+
+statistics_summary.to_csv(
+    OUTPUT_STATS,
+    index=False
+)
+
+
+# ============================================================
+# 13. DISPLAY STATISTICAL RESULTS
+# ============================================================
+
+print("\n" + "=" * 70)
+print("MAPPO CRITIC LOSS: STATISTICAL COMPARISON")
+print("=" * 70)
+
+print(f"\nNumber of paired updates: {n}")
+
+print("\nDESCRIPTIVE STATISTICS")
+
+print("-" * 70)
+
+print(
+    f"MAPPO w/KL:"
+    f"\n  Mean   = {mean_kl:.8g}"
+    f"\n  SD     = {sd_kl:.8g}"
+    f"\n  Median = {median_kl:.8g}"
+    f"\n  Min    = {min_kl:.8g}"
+    f"\n  Max    = {max_kl:.8g}"
+)
+
+print(
+    f"\nMAPPO w/o KL:"
+    f"\n  Mean   = {mean_without_kl:.8g}"
+    f"\n  SD     = {sd_without_kl:.8g}"
+    f"\n  Median = {median_without_kl:.8g}"
+    f"\n  Min    = {min_without_kl:.8g}"
+    f"\n  Max    = {max_without_kl:.8g}"
+)
+
+print("\nMEAN DIFFERENCE")
+
+print("-" * 70)
+
+print(
+    f"Mean difference (Without KL - With KL): "
+    f"{mean_difference:.8g}"
+)
+
+print(
+    f"Absolute mean difference: "
+    f"{absolute_difference:.8g}"
+)
+
+print(
+    f"Percentage reduction with KL: "
+    f"{percentage_reduction:.4f}%"
+)
+
+print(
+    f"95% Confidence Interval: "
+    f"[{ci_lower:.8g}, {ci_upper:.8g}]"
+)
+
+print("\nSTATISTICAL SIGNIFICANCE")
+
+print("-" * 70)
+
+print(
+    f"Paired t-test: "
+    f"t = {t_statistic:.6g}, "
+    f"p = {t_pvalue:.6g}"
+)
+
+print(f"  {t_interpretation}")
+
+print(
+    f"\nWilcoxon test: "
+    f"W = {wilcoxon_statistic:.6g}, "
+    f"p = {wilcoxon_pvalue:.6g}"
+)
+
+print(f"  {wilcoxon_interpretation}")
+
+print(
+    f"\nCohen's dz: {cohens_dz:.6g}"
+)
+
+print("=" * 70)
+
+
+# ============================================================
+# 14. PLOT CONFIGURATION
+# ============================================================
+
+plt.rcParams.update({
+
+    "font.family": "Times New Roman",
+    "font.size": 19,
+    "axes.labelsize": 21,
+    "xtick.labelsize": 18,
+    "ytick.labelsize": 18,
+    "legend.fontsize": 21,
+    "axes.edgecolor": "black",
+    "text.color": "black",
+    "axes.labelcolor": "black",
+    "xtick.color": "black",
+    "ytick.color": "black",
+    "savefig.dpi": 600,
+    "ps.fonttype": 42,
+    "pdf.fonttype": 42
+})
+
+
+# ============================================================
+# 15. PLOT CRITIC LOSS WITH MOVING-AVERAGE SMOOTHING
+# ============================================================
+
+fig, ax = plt.subplots(figsize=(11, 7))
+
+for algorithm, style in algorithm_styles.items():
+
+    model_data = df[
+        df["algorithm"] == algorithm
+    ].copy()
+
+    if model_data.empty:
+
+        print(f"Warning: No data found for {algorithm}.")
+        continue
+
+    model_data = (
+        model_data
+        .groupby("timestep", as_index=False)
+        .agg({
+            "critic_loss": "mean",
+            "learning_rate": "first",
+            "batch_size": "first"
+        })
+        .sort_values("timestep")
+    )
+
+    # Retrieve learning rate and batch size
+    learning_rates = model_data["learning_rate"].unique()
+    batch_sizes = model_data["batch_size"].unique()
+
+    lr_text = ", ".join(
+        f"{lr:g}" for lr in learning_rates
+    )
+
+    batch_text = ", ".join(
+        f"{int(bs)}" for bs in batch_sizes
+    )
+
+    legend_label = (
+        f"{style['label']} "
+        f"(lr={lr_text}, Batch={batch_text})"
+    )
+
+    # Moving-average smoothing
+    model_data["smoothed_critic_loss"] = (
+        model_data["critic_loss"]
+        .rolling(
+            window=SMOOTHING_WINDOW,
+            min_periods=1,
+            center=True
+        )
+        .mean()
+    )
+
+    # Plot
+    ax.plot(
+
+        model_data["timestep"],
+        model_data["smoothed_critic_loss"],
+
+        label=legend_label,
+
+        color=style["color"],
+        linestyle=style["linestyle"],
+        marker=style["marker"],
+
+        markersize=6,
+
+        markevery=max(
+            1,
+            len(model_data) // 20
+        ),
+
+        linewidth=2.2
+    )
+
+
+# ============================================================
+# 16. AXIS LABELS AND FORMATTING
+# ============================================================
+
+ax.set_xlabel(
+    "Training TimeStep",
+    fontweight="bold"
+)
+
+ax.set_ylabel(
+    "Loss",
+    fontweight="bold"
+)
+
+ax.set_xlim(0, MAX_UPDATES)
+
+ax.set_xticks(
+    range(0, MAX_UPDATES + 1, 100)
+)
+
+ax.ticklabel_format(
+    axis="y",
+    style="sci",
+    scilimits=(0, 0)
+)
+
+ax.yaxis.get_offset_text().set_fontsize(16)
+
+ax.yaxis.get_offset_text().set_color("black")
+
+# No grid lines
+ax.grid(False)
+
+# Black borders
+for spine in ax.spines.values():
+
+    spine.set_color("black")
+    spine.set_linewidth(1.2)
+
+
+# ============================================================
+# 17. LEGEND
+# ============================================================
+
+legend = ax.legend(
+    loc="best",
+    frameon=True,
+    edgecolor="black",
+    facecolor="white",
+    framealpha=1.0
+)
+
+for text_item in legend.get_texts():
+
+    text_item.set_color("black")
+
+
+plt.tight_layout()
+
+
+# ============================================================
+# 18. SAVE FIGURES
+# ============================================================
+
+plt.savefig(
+    OUTPUT_EPS,
+    format="eps",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+plt.savefig(
+    OUTPUT_PNG,
+    format="png",
+    dpi=600,
+    bbox_inches="tight"
+)
+
+plt.show()
+
+
+# ============================================================
+# 19. FINAL OUTPUT
+# ============================================================
+
+print("\nPlot and statistical analysis successfully completed.")
+
+print(f"\nSmoothing window: {SMOOTHING_WINDOW}")
+
+print(f"EPS: {OUTPUT_EPS}")
+
+print(f"PNG: {OUTPUT_PNG}")
+
+print(f"Statistical results: {OUTPUT_STATS}")
